@@ -4167,11 +4167,16 @@ var ASSETS_PAGE_SIZE = 50;
 var ASSETS_MAX_PAGES = 200;
 var ASSETS_JOBS_CHUNK = 12;
 var COLLAB_CAPTION = "Dodane przez współpracownika";
+var FOLDERS_PAGE_SIZE = 50;
+var FOLDERS_MAX_PAGES = 200;
+var FOLDERS_MAX_COUNT = 500;
+var FOLDER_PATH_SEP = " / ";
+var FOLDER_LAG_MS = 3e4;
 var SAMPLE_TEXT = "Hi, this is how my voice sounds. I can read your script calmly, warmly, or with real energy.";
 var WINDOW_SIZE = { width: 1360, height: 860, minWidth: 920, minHeight: 600 };
 
 // src/js/config/version.js
-const STUDIO_VER = "2026-12-07.59";
+const STUDIO_VER = "2026-12-07.60";
 
 // src/js/core/session.js
 var mcp = null;
@@ -4568,7 +4573,8 @@ async function addProjectCampaign(p) {
     name: String(p.name || "bez nazwy"),
     hfProject: p.project_id,
     hfFolder: p.default_folder_id || p.project_id,
-    // Projekt udostępniony może leżeć w cudzej przestrzeni roboczej; list_projects podaje właściwą.
+    // Przestrzeń projektu (może być cudza) to tylko informacja; wołania Higgsfield dają własną
+    // przestrzeń osoby (docs/przestrzenie.md).
     ...p.workspace_id ? { hfWorkspace: p.workspace_id } : {},
     createdAt: Date.now()
   });
@@ -11729,46 +11735,6 @@ async function pickFolder(start2) {
   return r === void 0 ? studioPickFolder(start2) : r;
 }
 
-// src/js/campaigns/workspace.js
-var known = /* @__PURE__ */ new Map();
-async function findOnList(c, ws) {
-  let cursor;
-  for (let page = 0; page < 10; page++) {
-    const j = asJson(
-      await call(
-        "list_projects",
-        Object.assign(
-          { workspace_id: ws, size: ASSETS_PAGE_SIZE, search: String(c.name || "").slice(0, 100) },
-          cursor ? { cursor } : {}
-        )
-      )
-    );
-    if (!j || !Array.isArray(j.items)) return null;
-    const p = j.items.find((x) => x.project_id === c.hfProject);
-    if (p && p.workspace_id) return p.workspace_id;
-    if (!j.has_more || !j.cursor) return null;
-    cursor = j.cursor;
-  }
-  return null;
-}
-async function projectWorkspace(c) {
-  if (c.hfWorkspace) return c.hfWorkspace;
-  if (known.has(c.hfProject)) return known.get(c.hfProject);
-  const loaded = projects.find((p) => p.project_id === c.hfProject);
-  let ws = loaded && loaded.workspace_id;
-  if (!ws) {
-    const own = await ensureWs();
-    try {
-      ws = await findOnList(c, own);
-    } catch (e) {
-      logErr("campaigns/workspace:projectWorkspace", e);
-    }
-    ws = ws || own;
-  }
-  known.set(c.hfProject, ws);
-  return ws;
-}
-
 // src/js/campaigns/share.js
 var ROLE_PL = {
   owner: "właściciel",
@@ -11833,7 +11799,7 @@ async function sendInvite(c, f) {
   f.msg.textContent = "Wysyłam zaproszenie…";
   let ws = null;
   try {
-    ws = await projectWorkspace(c);
+    ws = await ensureWs();
     await call(
       "share_project",
       {
@@ -11922,7 +11888,7 @@ async function askShareCamp(c) {
     return;
   }
   try {
-    await loadStatus(c, await projectWorkspace(c), f.status);
+    await loadStatus(c, await ensureWs(), f.status);
   } catch (e) {
     logErr("campaigns/share:askShareCamp", e);
     f.status.replaceChildren(
@@ -16829,6 +16795,113 @@ function bindAudio() {
   $("aGo").onclick = () => genAudio(null);
 }
 
+// src/js/campaigns/hf-folders.js
+var madeNow = /* @__PURE__ */ new Map();
+async function listChildFolders(ws, projectId, parent) {
+  const all = [];
+  let cursor;
+  for (let page = 0; page < FOLDERS_MAX_PAGES; page++) {
+    const j = asJson(
+      await call(
+        "list_folders",
+        Object.assign(
+          { workspace_id: ws, project_id: projectId, size: FOLDERS_PAGE_SIZE },
+          parent ? { parent_folder_id: parent } : {},
+          cursor ? { cursor } : {}
+        ),
+        { cache: false }
+      )
+    );
+    if (!j || !Array.isArray(j.items))
+      throw new Error("Higgsfield nie podał listy folderów projektu.");
+    all.push(...j.items);
+    if (!j.has_more || !j.cursor) return all;
+    cursor = j.cursor;
+  }
+  log("BŁĄD lista folderów projektu urwana po " + FOLDERS_MAX_PAGES + " stronach");
+  return all;
+}
+async function listProjectFolders(ws, projectId) {
+  const tree = /* @__PURE__ */ new Map();
+  const queue = [{ id: null, path: "" }];
+  while (queue.length) {
+    const up = queue.shift();
+    for (const f of await listChildFolders(ws, projectId, up.id)) {
+      if (!f || !f.folder_id || tree.has(f.folder_id)) continue;
+      if (tree.size >= FOLDERS_MAX_COUNT) {
+        log("BŁĄD drzewo folderów projektu urwane po " + FOLDERS_MAX_COUNT + " folderach");
+        return tree;
+      }
+      const name = String(f.name || "").trim() || "bez nazwy";
+      const path = up.path ? up.path + FOLDER_PATH_SEP + name : name;
+      tree.set(f.folder_id, { id: f.folder_id, path });
+      queue.push({ id: f.folder_id, path });
+    }
+  }
+  return tree;
+}
+function placementsByItem(assets2, projectId) {
+  const out = /* @__PURE__ */ new Map();
+  for (const a of assets2) {
+    if (!a || !a.item_id || !a.folder_id || a.folder_id === projectId) continue;
+    const list = out.get(a.item_id) || [];
+    if (!list.includes(a.folder_id)) list.push(a.folder_id);
+    out.set(a.item_id, list);
+  }
+  return out;
+}
+var studioFolderName = (path) => String(path).slice(0, NAME_MAX);
+function makeFolderResolver(c, tree) {
+  let stamp = Date.now();
+  return async (hfId) => {
+    const f = tree.get(hfId);
+    if (!f) return null;
+    const have = folderList.find((x) => x.hfFolder === hfId);
+    if (have) return have.id;
+    const key = c.id + "|" + hfId;
+    const fresh = madeNow.get(key);
+    if (fresh && Date.now() - fresh.at < FOLDER_LAG_MS) return fresh.id;
+    const ref = studioDb.collection("folders").doc();
+    await ref.set({
+      campaign: c.id,
+      name: studioFolderName(f.path),
+      createdAt: stamp++,
+      hfFolder: hfId
+    });
+    madeNow.set(key, { id: ref.id, at: Date.now() });
+    return ref.id;
+  };
+}
+async function studioFoldersFor(resolve, placements, itemId) {
+  const out = [];
+  for (const hf of placements.get(itemId) || []) {
+    const id = await resolve(hf);
+    if (id && !out.includes(id)) out.push(id);
+  }
+  return out;
+}
+function unsortedImported(items, placements) {
+  return items.filter((i) => {
+    if (!(i.importedFromProject === true || i.by === "shared") || i.removed) return false;
+    if (i.folders && i.folders.length) return false;
+    return placements.has(i.jobId || i.mediaId);
+  });
+}
+async function sortImportedItems(items, placements, resolve) {
+  let n = 0;
+  for (const i of unsortedImported(items, placements)) {
+    try {
+      const folders = await studioFoldersFor(resolve, placements, i.jobId || i.mediaId);
+      if (!folders.length) continue;
+      await studioDb.doc("items/" + i.id).update({ folders });
+      n++;
+    } catch (e) {
+      logErr("campaigns/hf-folders:sortImportedItems", e);
+    }
+  }
+  return n;
+}
+
 // src/js/campaigns/sync.js
 var SHOWN_KINDS = { image: "image", video: "video" };
 var syncBusy = false;
@@ -16864,7 +16937,7 @@ function jobUrls(text, ids) {
   }
   return out;
 }
-function collabDoc(a, { campaignId, code, url, now }) {
+function collabDoc(a, { campaignId, code, url, now, folders }) {
   const born = Date.parse(a.created_at || "") || now;
   return {
     campaign: campaignId,
@@ -16881,7 +16954,9 @@ function collabDoc(a, { campaignId, code, url, now }) {
     createdAt: born,
     rating: "",
     note: "",
-    by: "shared"
+    by: "shared",
+    importedFromProject: true,
+    ...folders && folders.length ? { folders } : {}
   };
 }
 async function listAssets(ws, projectId) {
@@ -16935,7 +17010,15 @@ async function uploadUrl(ws, projectId, a) {
   const j = asJson(r);
   return j && (j.download_url || j.url) || firstUrl(asText(r));
 }
-async function addAssets(c, ws, fresh) {
+async function foldersOfAsset(place, a) {
+  try {
+    return await studioFoldersFor(place.resolve, place.byItem, a.item_id);
+  } catch (e) {
+    logErr("campaigns/sync:foldersOfAsset", e);
+    return [];
+  }
+}
+async function addAssets(c, ws, fresh, place) {
   const jobs = fresh.filter((a) => a.type === "job");
   const urls = await resultUrls(jobs);
   const taken = /* @__PURE__ */ new Set();
@@ -16958,14 +17041,17 @@ async function addAssets(c, ws, fresh) {
     const code = freeCode(taken);
     taken.add(codeLetters(code));
     addedNow.add(a.item_id);
-    await studioDb.collection("items").doc().set(collabDoc(a, { campaignId: c.id, code, url, now: Date.now() }));
+    const folders = await foldersOfAsset(place, a);
+    await studioDb.collection("items").doc().set(collabDoc(a, { campaignId: c.id, code, url, now: Date.now(), folders }));
     added.push(code);
   }
   return { added, skipped };
 }
-function syncMessage({ added, skipped }, manual2) {
+function syncMessage({ added, skipped, sorted }, manual2) {
   if (added.length) {
     flash("Dodano ujęcia od współpracowników: " + added.join(", "), null, 8e3);
+  } else if (sorted) {
+    flash("Ułożono w folderach ujęcia z projektu: " + sorted, null, 6e3);
   } else if (manual2) {
     flash(
       skipped ? "Nie udało się pobrać " + skipped + " plików z projektu. Spróbuj za chwilę." : "W projekcie nie ma nic nowego.",
@@ -16973,6 +17059,26 @@ function syncMessage({ added, skipped }, manual2) {
       5e3
     );
   }
+}
+async function folderPlacement(c, ws, assets2, fresh) {
+  const byItem = placementsByItem(assets2, c.hfProject);
+  const ids = [
+    ...fresh.map((a) => a.item_id),
+    ...unsortedImported(allItems, byItem).map((i) => i.jobId || i.mediaId)
+  ];
+  const tree = ids.some((x) => byItem.has(x)) ? await listProjectFolders(ws, c.hfProject) : /* @__PURE__ */ new Map();
+  return { byItem, resolve: makeFolderResolver(c, tree) };
+}
+async function refreshFromProject(c, manual2) {
+  const ws = await ensureWs();
+  const assets2 = await listAssets(ws, c.hfProject);
+  if (campaign !== c.id) return;
+  const fresh = newAssets(assets2, allItems, addedNow);
+  const place = await folderPlacement(c, ws, assets2, fresh);
+  if (campaign !== c.id) return;
+  const res = fresh.length ? await addAssets(c, ws, fresh, place) : { added: [], skipped: 0 };
+  const sorted = await sortImportedItems(allItems, place.byItem, place.resolve);
+  syncMessage({ ...res, sorted }, manual2);
 }
 async function syncCampaign(c, manual2) {
   if (!c || !mcp || !studioDb || !c.hfProject) return;
@@ -16985,11 +17091,7 @@ async function syncCampaign(c, manual2) {
   const btn = $("syncBtn");
   if (btn) btn.disabled = true;
   try {
-    const ws = await projectWorkspace(c);
-    const assets2 = await listAssets(ws, c.hfProject);
-    if (campaign !== c.id) return;
-    const fresh = newAssets(assets2, allItems, addedNow);
-    syncMessage(fresh.length ? await addAssets(c, ws, fresh) : { added: [], skipped: 0 }, manual2);
+    await refreshFromProject(c, manual2);
   } catch (e) {
     logErr("campaigns/sync:syncCampaign", e);
     if (manual2) flash(e.code ? errText(e) : "Nie udało się odświeżyć z projektu.", null, 8e3);

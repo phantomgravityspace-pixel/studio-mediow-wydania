@@ -1,9 +1,9 @@
 {
-  "version": "2026-12-07.59",
+  "version": "2026-12-07.60",
   "file": "studio.html",
-  "sha256": "e3d1221ff27a63f7bf62740cad402efcea8491fa4c63664769e7a56f79fb635e",
-  "needsCaps": true,
+  "sha256": "f3e894b9e732ae2f82af445574668cc735a55351a8b2039cd67882e9762f6b1d",
+  "needsCaps": false,
   "notes": [
-    "Paczka 5: wspólne kampanie (udostępnianie i odświeżanie z projektu)"
+    "Poprawka wspólnych kampanii: przestrzeń osoby i foldery z projektu"
   ]
 }
