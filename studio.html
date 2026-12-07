@@ -4049,6 +4049,9 @@ var SANDBOX = {
 };
 var UPDATE_FIRST_CHECK_MS = 6e3;
 var UPDATE_EVERY_MS = 6 * 3600 * 1e3;
+var UPDATE_RETRY_MS = 2e4;
+var UPDATE_RETRY_MAX = 10;
+var UPDATE_RETURN_MIN_MS = 30 * 60 * 1e3;
 var DB_SLOW_MS = 1e4;
 var PERMISSION_WAIT_MS = 6e3;
 var GEN_TTL = 25e3;
@@ -4109,7 +4112,7 @@ var SAMPLE_TEXT = "Hi, this is how my voice sounds. I can read your script calml
 var WINDOW_SIZE = { width: 1360, height: 860, minWidth: 920, minHeight: 600 };
 
 // src/js/config/version.js
-const STUDIO_VER = "2026-12-07.57";
+const STUDIO_VER = "2026-12-07.58";
 
 // src/js/core/session.js
 var mcp = null;
@@ -16927,10 +16930,16 @@ var verNum = (v) => {
 };
 var updBusy = false;
 var updShown = "";
-async function checkUpdate() {
-  if (!mcp || updBusy) return;
+var updChecking = false;
+var updLastOk = 0;
+var updTries = 0;
+var logUpd = (t) => log("Sprawdzanie aktualizacji: " + t);
+var shortText = (t) => String(t).replace(/\s+/g, " ").trim().slice(0, 100);
+async function readRemoteVersion() {
+  if (!mcp) return { why: "brak połączenia" };
+  let out;
   try {
-    const out = asText(
+    out = asText(
       await call(
         "sandbox_exec",
         {
@@ -16940,22 +16949,84 @@ async function checkUpdate() {
         { cache: false }
       )
     );
-    const b = ((out.match(B64) || [])[1] || "").replace(/\s+/g, "");
-    if (!b) return;
+  } catch (e) {
+    return { why: "pobranie się nie udało (" + shortText(e && (e.message || e.code) || e) + ")" };
+  }
+  const b = ((out.match(B64) || [])[1] || "").replace(/\s+/g, "");
+  if (!b)
+    return {
+      why: out.trim() ? "odpowiedź bez wersji (" + shortText(out) + ")" : "pusta odpowiedź"
+    };
+  try {
     const j = JSON.parse(
       new TextDecoder().decode(Uint8Array.from(atob(b), (c) => c.charCodeAt(0)))
     );
-    if (verNum(j.version) <= verNum(STUDIO_VER)) {
-      $("updbar").hidden = true;
-      return;
-    }
-    let later = "";
-    later = ss.get("smUpdLater") || "";
-    if (later === j.version || updShown === j.version) return;
-    showUpdBar(j);
+    if (j && verNum(j.version)) return { j };
   } catch (e) {
-    log("Sprawdzanie aktualizacji: " + String(e.message || e).slice(0, 120));
+    logErr("update/update:readRemoteVersion", e);
   }
+  return { why: "nieczytelna odpowiedź" };
+}
+async function runUpdateCheck() {
+  const { j, why } = await readRemoteVersion();
+  if (!j) return why;
+  updLastOk = Date.now();
+  if (verNum(j.version) <= verNum(STUDIO_VER)) {
+    $("updbar").hidden = true;
+    logUpd("masz najnowszą wersję (" + j.version + ")");
+  } else if ((ss.get("smUpdLater") || "") === j.version) {
+    logUpd(
+      "nowa wersja " + j.version + ", ale wybrano „Później” (pasek wróci po zamknięciu karty)"
+    );
+  } else if (updShown === j.version) {
+    logUpd("nowa wersja " + j.version + ", pasek już jest na ekranie");
+  } else {
+    logUpd("nowa wersja " + j.version + ", pokazuję pasek");
+    showUpdBar(j);
+  }
+  return "";
+}
+function planUpdateRetry(why) {
+  updTries++;
+  if (updTries > UPDATE_RETRY_MAX) {
+    logUpd(
+      why + ", poddaję się po " + UPDATE_RETRY_MAX + " próbach (następne sprawdzenie w zwykłym rytmie)"
+    );
+    stopUpdateRetry();
+    return;
+  }
+  const next = Math.round(UPDATE_RETRY_MS / 1e3);
+  logUpd(why + ", ponowię za " + next + " s (" + updTries + " z " + UPDATE_RETRY_MAX + ")");
+  timers.every(UPDATE_RETRY_MS, () => checkUpdate(), "update-retry");
+}
+function stopUpdateRetry() {
+  updTries = 0;
+  timers.stop("update-retry");
+}
+async function checkUpdate() {
+  if (updBusy) return logUpd("trwa aktualizacja Studia, pomijam");
+  if (updChecking) return logUpd("poprzednie sprawdzenie jeszcze trwa, pomijam");
+  updChecking = true;
+  let why;
+  try {
+    why = await runUpdateCheck();
+  } catch (e) {
+    logErr("update/update:checkUpdate", e);
+    why = "błąd (" + shortText(e && e.message || e) + ")";
+  } finally {
+    updChecking = false;
+  }
+  if (why) planUpdateRetry(why);
+  else stopUpdateRetry();
+}
+async function checkUpdateOnReturn() {
+  if (updLastOk && Date.now() - updLastOk < UPDATE_RETURN_MIN_MS) return;
+  await checkUpdate();
+}
+function bindUpdateReturn() {
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") checkUpdateOnReturn();
+  });
 }
 function showUpdBar(j, msg) {
   updShown = j.version;
@@ -17688,6 +17759,7 @@ function start() {
   bindSidePanel();
   bindMixPanel();
   bindKeys();
+  bindUpdateReturn();
   startApp();
 }
 start();

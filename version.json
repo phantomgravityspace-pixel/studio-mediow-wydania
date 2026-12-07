@@ -1,9 +1,9 @@
 {
-  "version": "2026-12-07.57",
+  "version": "2026-12-07.58",
   "file": "studio.html",
-  "sha256": "98a1cb9b5c925ed8cb3929ca2c07939ddf50b6f07cbe9e564ad7486253cff9e7",
+  "sha256": "1bd718616a6aa13ef834310f41fbd0ba0b34b36eb93589682ad334f448ecdc99",
   "needsCaps": false,
   "notes": [
-    "Paczka 3: foldery, referencje bez numeru zadania, usuwanie kampanii"
+    "Paczka 4: pewniejsze sprawdzanie aktualizacji"
   ]
 }
