@@ -2,7 +2,7 @@
   "version": "2026-12-07.59",
   "file": "studio.html",
   "sha256": "e3d1221ff27a63f7bf62740cad402efcea8491fa4c63664769e7a56f79fb635e",
-  "needsCaps": false,
+  "needsCaps": true,
   "notes": [
     "Paczka 5: wspólne kampanie (udostępnianie i odświeżanie z projektu)"
   ]
