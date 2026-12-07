@@ -1,9 +1,9 @@
 {
-  "version": "2026-12-07.56",
+  "version": "2026-12-07.57",
   "file": "studio.html",
-  "sha256": "36bf08f71b66a069bd91fb1a614e7488b99d475a898418c1ad1484914207e1ef",
+  "sha256": "98a1cb9b5c925ed8cb3929ca2c07939ddf50b6f07cbe9e564ad7486253cff9e7",
   "needsCaps": false,
   "notes": [
-    "Aktualizacje Studia będą pobierane z publicznego repozytorium wydań"
+    "Paczka 3: foldery, referencje bez numeru zadania, usuwanie kampanii"
   ]
 }

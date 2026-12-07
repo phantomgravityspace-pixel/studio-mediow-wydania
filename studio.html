@@ -270,6 +270,32 @@ body.mixcol #genMix:hover {
   color: var(--muted);
   font-size: 12px;
 }
+/* Przycisk „⋯” (menu z „Usuń kampanię”) to ramka rysowana po najechaniu, bez dodatkowego elementu:
+   jej szerokość to CAMP_MENU_ZONE_PX w config.js. Liczba ustępuje jej miejsca. */
+.camp {
+  position: relative;
+}
+.camp::after {
+  content: "⋯";
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  width: 26px;
+  transform: translateY(-50%);
+  text-align: center;
+  background: #34343b;
+  color: var(--text);
+  border-radius: 5px;
+  opacity: 0;
+}
+.camp:hover::after,
+.camp:focus-visible::after {
+  opacity: 1;
+}
+.camp:hover span:last-child,
+.camp:focus-visible span:last-child {
+  visibility: hidden;
+}
 /* =============================================================================
    02-sidebar.css: Lewy pasek (dodawanie kampanii, ustawienia, dziennik), środek ze sceną i oceną, lista ujęć oraz przełączanie trybów pracy.
    Kolejność reguł ma znaczenie: przy takim samym pierwszeństwie selektorów wygrywa reguła
@@ -3982,38 +4008,6 @@ function addTake(take) {
   takes.push(take);
 }
 
-// src/js/core/timers.js
-var timers = /* @__PURE__ */ (() => {
-  const running = /* @__PURE__ */ new Map();
-  return {
-    // Uruchamia fn co ms milisekund. Zegar o tej samej nazwie jest najpierw zatrzymywany.
-    every(ms, fn, name) {
-      timers.stop(name);
-      running.set(name, setInterval(fn, ms));
-    },
-    stop(name) {
-      if (!running.has(name)) return;
-      clearInterval(running.get(name));
-      running.delete(name);
-    },
-    // Prosi okno (domyślnie główne) o następną klatkę; zwraca numer do ewentualnego anulowania.
-    frame(cb, win = window) {
-      return win.requestAnimationFrame(cb);
-    }
-  };
-})();
-
-// src/js/core/dom.js
-var $ = (id) => document.getElementById(id);
-var qs = (sel) => document.querySelector(sel);
-var qsa = (sel) => [...document.querySelectorAll(sel)];
-var raf = (cb) => timers.frame(cb);
-var el = (tag, props = {}, ...kids) => {
-  const n = Object.assign(document.createElement(tag), props);
-  for (const k of kids) n.append(k);
-  return n;
-};
-
 // src/js/config/config.js
 var HF = "Higgsfield";
 var EL = "ElevenLabs";
@@ -4102,11 +4096,56 @@ var ERR_MAX_PER_SESSION = 50;
 var ERR_REPEAT_MS = 1e4;
 var ERR_MSG_MAX = 500;
 var ERR_STACK_MAX = 1500;
+var IMAGE_TYPES = {
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  webp: "image/webp",
+  gif: "image/gif"
+};
+var CAMP_MENU_ZONE_PX = 34;
+var UNDO_CAMP_MS = 1e4;
 var SAMPLE_TEXT = "Hi, this is how my voice sounds. I can read your script calmly, warmly, or with real energy.";
 var WINDOW_SIZE = { width: 1360, height: 860, minWidth: 920, minHeight: 600 };
 
 // src/js/config/version.js
-const STUDIO_VER = "2026-12-07.56";
+const STUDIO_VER = "2026-12-07.57";
+
+// src/js/core/session.js
+var mcp = null;
+var studioDb = null;
+var desk = null;
+var homeDir = null;
+function setHomeDir(v) {
+  return homeDir = v;
+}
+var art;
+function setArt(v) {
+  return art = v;
+}
+var assets;
+var downloads;
+var instState;
+function setInstState(v) {
+  return instState = v;
+}
+var plat;
+function setPlat(v) {
+  return plat = v;
+}
+var tmpDir;
+function setTmpDir(v) {
+  return tmpDir = v;
+}
+async function connectServices() {
+  [mcp, studioDb, desk, assets, downloads] = await Promise.all([
+    use("mcp"),
+    use("db"),
+    use("desktop"),
+    use("assets"),
+    use("downloads")
+  ]);
+}
 
 // src/js/core/errors.js
 var errSeen = /* @__PURE__ */ new Map();
@@ -4150,6 +4189,38 @@ function bindErrorListeners() {
     (ev) => logErr("window.unhandledrejection", ev.reason)
   );
 }
+
+// src/js/core/timers.js
+var timers = /* @__PURE__ */ (() => {
+  const running = /* @__PURE__ */ new Map();
+  return {
+    // Uruchamia fn co ms milisekund. Zegar o tej samej nazwie jest najpierw zatrzymywany.
+    every(ms, fn, name) {
+      timers.stop(name);
+      running.set(name, setInterval(fn, ms));
+    },
+    stop(name) {
+      if (!running.has(name)) return;
+      clearInterval(running.get(name));
+      running.delete(name);
+    },
+    // Prosi okno (domyślnie główne) o następną klatkę; zwraca numer do ewentualnego anulowania.
+    frame(cb, win = window) {
+      return win.requestAnimationFrame(cb);
+    }
+  };
+})();
+
+// src/js/core/dom.js
+var $ = (id) => document.getElementById(id);
+var qs = (sel) => document.querySelector(sel);
+var qsa = (sel) => [...document.querySelectorAll(sel)];
+var raf = (cb) => timers.frame(cb);
+var el = (tag, props = {}, ...kids) => {
+  const n = Object.assign(document.createElement(tag), props);
+  for (const k of kids) n.append(k);
+  return n;
+};
 
 // src/js/core/log.js
 var logLines = [];
@@ -4227,42 +4298,6 @@ async function callSrv(srv, tool, input, opts) {
   }
 }
 
-// src/js/core/session.js
-var mcp = null;
-var studioDb = null;
-var desk = null;
-var homeDir = null;
-function setHomeDir(v) {
-  return homeDir = v;
-}
-var art;
-function setArt(v) {
-  return art = v;
-}
-var assets;
-var downloads;
-var instState;
-function setInstState(v) {
-  return instState = v;
-}
-var plat;
-function setPlat(v) {
-  return plat = v;
-}
-var tmpDir;
-function setTmpDir(v) {
-  return tmpDir = v;
-}
-async function connectServices() {
-  [mcp, studioDb, desk, assets, downloads] = await Promise.all([
-    use("mcp"),
-    use("db"),
-    use("desktop"),
-    use("assets"),
-    use("downloads")
-  ]);
-}
-
 // src/js/core/helpers.js
 var safeName = (s) => String(s).normalize("NFKD").replace(/[^\w .-]+/g, "").replace(/\s+/g, " ").trim().slice(0, NAME_MAX) || "kampania";
 function cleanupDir(dir, context) {
@@ -4291,6 +4326,92 @@ var creditsOf = (t) => {
 // src/js/core/util.js
 var CONTINUE = /* @__PURE__ */ Symbol("continue");
 var UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
+
+// src/js/ui/toast.js
+var flashT = 0;
+function flash(text, btn, ms) {
+  const f = $("flash");
+  if (!f) return;
+  clearTimeout(flashT);
+  const x = el("button", {
+    className: "x",
+    type: "button",
+    textContent: "✕",
+    "aria-label": "Zamknij"
+  });
+  x.onclick = () => {
+    f.hidden = true;
+  };
+  f.replaceChildren(el("span", { textContent: text }), ...btn ? [btn] : [], x);
+  f.hidden = false;
+  if (ms)
+    flashT = setTimeout(() => {
+      f.hidden = true;
+    }, ms);
+}
+function toast(...kids) {
+  const t = $("toast");
+  const x = el("button", {
+    className: "x",
+    type: "button",
+    textContent: "✕",
+    "aria-label": "Zamknij"
+  });
+  x.onclick = () => {
+    t.hidden = true;
+  };
+  t.replaceChildren(x, ...kids);
+  t.hidden = false;
+}
+
+// src/js/campaigns/remove.js
+async function restoreCamp(id) {
+  if (!studioDb) return false;
+  try {
+    await studioDb.doc("campaigns/" + id).update({ removed: false });
+    return true;
+  } catch (e) {
+    logErr("campaigns/remove:restoreCamp", e);
+    return false;
+  }
+}
+async function removeCamp(c) {
+  if (!studioDb || !c) return;
+  try {
+    await studioDb.doc("campaigns/" + c.id).update({ removed: true, removedAt: Date.now() });
+  } catch (e) {
+    logErr("campaigns/remove:removeCamp", e);
+    flash("Nie udało się usunąć kampanii.", null, UNDO_CAMP_MS);
+    return;
+  }
+  if (campaign === c.id) selectCamp(null);
+  const undo = el("button", { type: "button", textContent: "Cofnij" });
+  undo.onclick = async () => {
+    const ok = await restoreCamp(c.id);
+    flash(ok ? "Kampania wróciła na listę" : "Nie udało się cofnąć.", null, 4e3);
+  };
+  flash("Kampania usunięta", undo, UNDO_CAMP_MS);
+}
+function askRemoveCamp(c) {
+  if (!c || !studioDb) return;
+  const yes = el("button", { type: "button", className: "danger", textContent: "Usuń kampanię" });
+  const no = el("button", { type: "button", textContent: "Anuluj" });
+  no.onclick = () => {
+    $("toast").hidden = true;
+  };
+  yes.onclick = () => {
+    $("toast").hidden = true;
+    removeCamp(c);
+  };
+  toast(
+    el("b", { textContent: "Usunąć kampanię „" + c.name + "”?" }),
+    el("span", {
+      className: "note",
+      textContent: "Zniknie z listy. Filmy, obrazy i dźwięki zostają w bazie i na Higgsfieldzie, można to cofnąć."
+    }),
+    el("div", { className: "tbtns" }, yes, no)
+  );
+}
 
 // src/js/campaigns/projects.js
 var workspace = null;
@@ -4334,6 +4455,7 @@ async function createCampaign() {
   if (!name || !studioDb) return;
   const same = campaigns.find((c) => String(c.name).toLowerCase() === name.toLowerCase());
   if (same) {
+    if (same.removed) await restoreCamp(same.id);
     $("addPanel").hidden = true;
     $("projFilter").value = "";
     selectCamp(same.id);
@@ -4374,11 +4496,25 @@ async function saveNewCampaign(name, note) {
     note.textContent = errText(e);
   }
 }
+async function addProjectCampaign(p) {
+  const old = campaigns.find((c) => c.id === p.project_id);
+  if (old && old.removed) {
+    if (!await restoreCamp(old.id)) throw new Error("restore");
+    return;
+  }
+  await studioDb.doc("campaigns/" + p.project_id).set({
+    name: String(p.name || "bez nazwy"),
+    hfProject: p.project_id,
+    hfFolder: p.default_folder_id || p.project_id,
+    createdAt: Date.now()
+  });
+  await addDefaultFolders(p.project_id);
+}
 function renderProjects() {
   const q = $("projFilter").value.trim().toLowerCase();
   const list = $("projList");
   list.replaceChildren();
-  const have = new Set(campaigns.map((c) => c.id));
+  const have = new Set(liveCamps().map((c) => c.id));
   const rows = projects.filter(
     (p) => !have.has(p.project_id) && String(p.name || "").toLowerCase().includes(q)
   );
@@ -4398,13 +4534,7 @@ function renderProjects() {
     b.onclick = async () => {
       b.disabled = true;
       try {
-        await studioDb.doc("campaigns/" + p.project_id).set({
-          name: String(p.name || "bez nazwy"),
-          hfProject: p.project_id,
-          hfFolder: p.default_folder_id || p.project_id,
-          createdAt: Date.now()
-        });
-        await addDefaultFolders(p.project_id);
+        await addProjectCampaign(p);
         $("addPanel").hidden = true;
         selectCamp(p.project_id);
       } catch (e) {
@@ -4646,43 +4776,6 @@ var sq = (u) => {
   return "'" + u + "'";
 };
 
-// src/js/ui/toast.js
-var flashT = 0;
-function flash(text, btn, ms) {
-  const f = $("flash");
-  if (!f) return;
-  clearTimeout(flashT);
-  const x = el("button", {
-    className: "x",
-    type: "button",
-    textContent: "✕",
-    "aria-label": "Zamknij"
-  });
-  x.onclick = () => {
-    f.hidden = true;
-  };
-  f.replaceChildren(el("span", { textContent: text }), ...btn ? [btn] : [], x);
-  f.hidden = false;
-  if (ms)
-    flashT = setTimeout(() => {
-      f.hidden = true;
-    }, ms);
-}
-function toast(...kids) {
-  const t = $("toast");
-  const x = el("button", {
-    className: "x",
-    type: "button",
-    textContent: "✕",
-    "aria-label": "Zamknij"
-  });
-  x.onclick = () => {
-    t.hidden = true;
-  };
-  t.replaceChildren(x, ...kids);
-  t.hidden = false;
-}
-
 // src/js/list/folders.js
 var curFolder = null;
 function setCurFolder(v) {
@@ -4690,6 +4783,9 @@ function setCurFolder(v) {
 }
 var delArm;
 var itemDrag;
+function openFolderIds() {
+  return curFolder && curFolder !== "__fav" && folderList.some((f) => f.id === curFolder) ? [curFolder] : null;
+}
 function startDrag(e, i, node) {
   const ids = selected.has(i.id) ? [...selected] : [i.id];
   itemDrag = { ids };
@@ -7558,129 +7654,6 @@ function bindModels() {
     onModel();
   };
   onlyFavModels = ls.get("sm.onlyfav") === "1";
-}
-
-// src/js/stage/media.js
-var blobs = /* @__PURE__ */ new Map();
-var mime = (i) => i.kind === "audio" ? "audio/mpeg" : "video/mp4";
-var ext = (i) => i.kind === "audio" ? urlExt(i.url, "mp3|wav|m4a|ogg|flac", "mp3") : "mp4";
-function run(cmd, args, onErr) {
-  return new Promise((res, rej) => {
-    const p = desk.childProcess.spawn(cmd, args);
-    let err = "";
-    p.stderr.on("data", (d) => {
-      err += d;
-      if (onErr) onErr(String(d));
-    });
-    p.on("error", (e) => rej(e));
-    const msg = () => onErr ? err.slice(-200) : err.slice(0, 200);
-    p.on("exit", (code) => code === 0 ? res() : rej(new Error("kod " + code + " " + msg())));
-  });
-}
-function curlPercent(text) {
-  const all = String(text).match(/\d{1,3}(?:[.,]\d)?(?=%)/g);
-  if (!all) return null;
-  const n = Number(all[all.length - 1].replace(",", "."));
-  return n >= 0 && n <= 100 ? n : null;
-}
-var psEnc = (src) => {
-  let b = "";
-  for (let k = 0; k < src.length; k++) {
-    const c = src.charCodeAt(k);
-    b += String.fromCharCode(c & 255, c >> 8);
-  }
-  return btoa(b);
-};
-async function readBytesWin(path, size) {
-  const CH = READ_CHUNK;
-  const dir = (tmpDir || homeDir) + "/StudioMediow-czesci/" + Date.now().toString(36);
-  await desk.fs.mkdir(dir, { recursive: true });
-  const ps = "$ErrorActionPreference='Stop'; $f=[IO.File]::OpenRead(" + psq(path) + "); $b=New-Object byte[] " + CH + "; $k=0; while(($n=$f.Read($b,0," + CH + ")) -gt 0){ $o=[IO.File]::Create(" + psq(dir) + "+'/p'+$k); $o.Write($b,0,$n); $o.Close(); $k++ }; $f.Close()";
-  try {
-    await run("powershell", [
-      "-NoProfile",
-      "-ExecutionPolicy",
-      "Bypass",
-      "-EncodedCommand",
-      psEnc(ps)
-    ]);
-    const parts = [];
-    for (let k = 0; k * CH < size; k++) parts.push(await desk.fs.readFile(dir + "/p" + k));
-    return new Blob(parts);
-  } finally {
-    desk.shell.trashItem(dir).catch(
-      () => desk.fs.rm(dir, { recursive: true, force: true }).catch((e) => logErr("stage/media:readBytesWin", e))
-    );
-  }
-}
-async function readBytes(path) {
-  try {
-    return await desk.fs.readFile(path);
-  } catch (e) {
-    if (!/^EFBIG/.test(String(e.message))) throw e;
-    const st = await desk.fs.stat(path);
-    const CH = 393216;
-    const parts = [];
-    if (isWinNow()) return readBytesWin(path, st.size);
-    for (let k = 0; k * CH < st.size; k++) {
-      const r = await desk.childProcess.exec(
-        'dd if="' + path + '" bs=' + CH + " skip=" + k + " count=1 2>/dev/null | base64"
-      );
-      if (r.truncated || r.code !== 0) throw new Error("EFBIG: plik za duży do podglądu w oknie");
-      const bin = atob(r.stdout.replace(/\s+/g, ""));
-      const u = new Uint8Array(bin.length);
-      for (let x = 0; x < bin.length; x++) u[x] = bin.charCodeAt(x);
-      parts.push(u);
-    }
-    return new Blob(parts);
-  }
-}
-var blobP = /* @__PURE__ */ new Map();
-function ensureBlob(i) {
-  if (blobs.has(i.id)) return Promise.resolve(blobs.get(i.id));
-  if (blobP.has(i.id)) return blobP.get(i.id);
-  const p = (async () => {
-    const { dir, file } = localPath(i);
-    const ok = file + ".ok";
-    if (!await desk.fs.exists(file) || !await desk.fs.exists(ok)) {
-      await desk.fs.mkdir(dir, { recursive: true });
-      await desk.fs.rm(ok, { force: true }).catch((e) => logErr("stage/media:ensureBlob", e));
-      await run("curl", ["-L", "-sS", "--fail", "-o", file, i.url]);
-      await desk.fs.writeFile(ok, new TextEncoder().encode(String(Date.now())));
-    }
-    const bytes = await readBytes(file);
-    const url = URL.createObjectURL(new Blob([bytes], { type: mime(i) }));
-    blobs.set(i.id, url);
-    return url;
-  })();
-  blobP.set(i.id, p);
-  p.then(
-    () => blobP.delete(i.id),
-    () => blobP.delete(i.id)
-  );
-  return p;
-}
-var healed = /* @__PURE__ */ new Set();
-function badAsset(i) {
-  if (!i || !i.assetId || healed.has(i.id) || !studioDb) return false;
-  healed.add(i.id);
-  log("Podgląd " + (i.code || "") + " był uszkodzony, wczytuję od nowa");
-  studioDb.doc("items/" + i.id).update({ assetId: null }).catch((e) => logErr("stage/media:badAsset", e));
-  return true;
-}
-var syncing = /* @__PURE__ */ new Set();
-async function syncAsset(i, blobUrl) {
-  if (i.assetId || syncing.has(i.id) || !assets || !studioDb) return;
-  syncing.add(i.id);
-  try {
-    const b = await (await fetch(blobUrl)).blob();
-    if (b.size > PREVIEW_MAX_BYTES) return;
-    const r = await assets.upload(b, { type: mime(i) });
-    await studioDb.doc("items/" + i.id).update({ assetId: r.id });
-    log("OK podgląd " + i.code + " zapisany w Claude");
-  } catch (e) {
-    log("BŁĄD zapis podglądu " + (e.code || e.message || ""));
-  }
 }
 
 // src/js/images/images.js
@@ -10992,6 +10965,299 @@ async function downloadTrack(tk) {
   });
 }
 
+// src/js/campaigns/save-menu.js
+var chevron = () => {
+  const ns = "http://www.w3.org/2000/svg";
+  const sv = document.createElementNS(ns, "svg");
+  sv.setAttribute("viewBox", "0 0 12 12");
+  sv.setAttribute("width", "11");
+  sv.setAttribute("height", "11");
+  sv.setAttribute("aria-hidden", "true");
+  const pth = document.createElementNS(ns, "path");
+  pth.setAttribute("d", "M2.5 4.5 6 8l3.5-3.5");
+  pth.setAttribute("fill", "none");
+  pth.setAttribute("stroke", "currentColor");
+  pth.setAttribute("stroke-width", "1.5");
+  sv.append(pth);
+  return sv;
+};
+function pickLabel(btn, fixed, full) {
+  btn.replaceChildren(
+    ...fixed ? [folderIcon(), el("b", { textContent: nicePath(full).name })] : [el("b", { textContent: "Pytaj" })],
+    chevron()
+  );
+  btn.title = fixed ? "Zapisuje od razu do: " + full : "Za każdym razem zapyta, gdzie zapisać";
+}
+function openSaveMenu(kind, btn) {
+  const old = document.querySelector(".smenu");
+  if (old) {
+    old.remove();
+    if (old.dataset.kind === kind) return;
+  }
+  const c = curCamp();
+  if (!c) return;
+  const dl = kind === "dl", key = dl ? "saveDisk" : "expDisk", fkey = dl ? "folder" : "exportDir";
+  const fixed = !!c[key], folder = String(c[fkey] || "").trim() ? expandHome(c[fkey]) : "";
+  const m = el("div", { className: "smenu", role: "menu" });
+  const { item, out, esc } = setupSaveMenu({ m, kind, btn, fixed, key, folder });
+  item("+", "Wybierz inny folder…", "", async () => {
+    if (!await diskReady()) return;
+    const d = await pickFolder(
+      folder || (dl ? c.lastDir : c.lastExpDir) || expandHome("~/Downloads")
+    );
+    if (d) saveSet({ [key]: true, [fkey]: d });
+  });
+  addSaveMenuActions({ folder, dl, m, item, c, btn });
+  document.addEventListener("mousedown", out, true);
+  document.addEventListener("keydown", esc, true);
+  const first = m.querySelector("button");
+  if (first) first.focus();
+}
+function setupSaveMenu({ m, kind, btn, fixed, key, folder }) {
+  m.dataset.kind = kind;
+  const close = () => {
+    m.remove();
+    document.removeEventListener("mousedown", out, true);
+    document.removeEventListener("keydown", esc, true);
+  };
+  const out = (e) => {
+    if (!m.contains(e.target) && e.target !== btn && !btn.contains(e.target)) close();
+  };
+  const esc = (e) => {
+    if (e.key === "Escape") {
+      close();
+      btn.focus();
+    }
+  };
+  const item = (mark, label, sub, fn) => {
+    const b = el(
+      "button",
+      { type: "button", role: "menuitem" },
+      el("span", { className: "mk", textContent: mark }),
+      el("span", {}, label, ...sub ? [el("small", { textContent: sub })] : [])
+    );
+    b.onclick = () => {
+      close();
+      fn();
+    };
+    m.append(b);
+    return b;
+  };
+  item(fixed ? "✓" : "", "Pytaj za każdym razem", "", () => saveSet({ [key]: false }));
+  if (folder) {
+    const n = nicePath(folder);
+    item(fixed ? "✓" : "", n.name, n.path, () => saveSet({ [key]: true }));
+  }
+  return { item, out, esc };
+}
+function addSaveMenuActions({ folder, dl, m, item, c, btn }) {
+  if (folder || dl) m.append(el("div", { className: "sep" }));
+  if (folder)
+    item(
+      "↗",
+      isWinNow() ? "Pokaż w Eksploratorze" : "Pokaż w Finderze",
+      "",
+      () => openDirOf(folder)
+    );
+  if (dl) {
+    const b = item(
+      "",
+      "Dziel na podfoldery",
+      "Wideo / Obrazy / Dźwięk",
+      () => saveSet({ splitDirs: !c.splitDirs })
+    );
+    b.querySelector(".mk").replaceChildren(
+      el("span", { className: "cb", textContent: c.splitDirs ? "✓" : "" })
+    );
+  }
+  document.body.append(m);
+  const r = btn.getBoundingClientRect();
+  m.style.left = Math.max(8, Math.min(r.left, innerWidth - 258)) + "px";
+  const top = r.bottom + 6;
+  m.style.top = (top + m.offsetHeight > innerHeight - 8 ? Math.max(8, r.top - 6 - m.offsetHeight) : top) + "px";
+}
+var PL_DIRS = {
+  Desktop: "Biurko",
+  Downloads: "Pobrane",
+  Movies: "Filmy",
+  Videos: "Wideo",
+  Documents: "Dokumenty",
+  Pictures: "Obrazy"
+};
+function saveSet(d) {
+  const c = curCamp();
+  if (!c || !studioDb) return;
+  Object.assign(c, d);
+  studioDb.doc("campaigns/" + c.id).update(d).catch((e) => log("BŁĄD ustawienia kampanii " + e.code));
+  renderSet();
+}
+async function download() {
+  const i = curItem();
+  if (!i) return;
+  downloadItems([i]);
+}
+function bindSaveButtons() {
+  $("dlBtn").onclick = download;
+  $("dlPick").onclick = () => openSaveMenu("dl", $("dlPick"));
+  $("exPick").onclick = () => openSaveMenu("ex", $("exPick"));
+}
+
+// src/js/files/paths.js
+var fwd = (p) => String(p || "").replace(/\\/g, "/");
+var osHome = () => desk.os.homedir().then(fwd);
+var osTmp = () => desk.os.tmpdir().then(fwd);
+var isWinNow = () => plat === "win32" || /^[A-Za-z]:/.test(homeDir || "");
+var tailPath = (p, n) => {
+  p = String(p || "");
+  return p.length > n ? "…" + p.slice(-n) : p;
+};
+function nicePath(full) {
+  let p = fwd(full).replace(/\/+$/, "");
+  const home = homeDir ? fwd(homeDir).replace(/\/+$/, "") : "";
+  if (home && (p === home || p.startsWith(home + "/"))) p = p.slice(home.length);
+  const parts = p.split("/").filter(Boolean).map((x) => PL_DIRS[x] || x);
+  return {
+    name: parts[parts.length - 1] || p || "/",
+    path: parts.length > 1 ? (parts.length > 3 ? "… › " : "") + parts.slice(-3, -1).concat(parts.slice(-1)).join(" › ") : "Folder domowy"
+  };
+}
+var expandHome = (p) => String(p || "").replace(/^~(?=\/|$)/, homeDir || "~").replace(/\/+$/, "");
+function localPath(i) {
+  const c = campaigns.find((x) => x.id === i.campaign);
+  let base = (tmpDir || homeDir) + "/StudioMediow-podglad/" + safeName(c ? c.name : "kampania");
+  base = base.replace(/^~(?=\/|$)/, homeDir).replace(/\/+$/, "");
+  const dir = base + (i.kind === "audio" ? "/Dźwięk" : "/Wideo");
+  return {
+    dir,
+    file: dir + "/" + safeName(
+      i.code + "_" + (i.model || (i.kind === "audio" ? "dzwiek" : "wideo")) + "_" + String(i.jobId || i.id).slice(0, 8)
+    ) + "." + ext(i)
+  };
+}
+
+// src/js/stage/media.js
+var blobs = /* @__PURE__ */ new Map();
+var mime = (i) => i.kind === "audio" ? "audio/mpeg" : "video/mp4";
+var ext = (i) => i.kind === "audio" ? urlExt(i.url, "mp3|wav|m4a|ogg|flac", "mp3") : "mp4";
+function run(cmd, args, onErr) {
+  return new Promise((res, rej) => {
+    const p = desk.childProcess.spawn(cmd, args);
+    let err = "";
+    p.stderr.on("data", (d) => {
+      err += d;
+      if (onErr) onErr(String(d));
+    });
+    p.on("error", (e) => rej(e));
+    const msg = () => onErr ? err.slice(-200) : err.slice(0, 200);
+    p.on("exit", (code) => code === 0 ? res() : rej(new Error("kod " + code + " " + msg())));
+  });
+}
+function curlPercent(text) {
+  const all = String(text).match(/\d{1,3}(?:[.,]\d)?(?=%)/g);
+  if (!all) return null;
+  const n = Number(all[all.length - 1].replace(",", "."));
+  return n >= 0 && n <= 100 ? n : null;
+}
+var psEnc = (src) => {
+  let b = "";
+  for (let k = 0; k < src.length; k++) {
+    const c = src.charCodeAt(k);
+    b += String.fromCharCode(c & 255, c >> 8);
+  }
+  return btoa(b);
+};
+async function readBytesWin(path, size) {
+  const CH = READ_CHUNK;
+  const dir = (tmpDir || homeDir) + "/StudioMediow-czesci/" + Date.now().toString(36);
+  await desk.fs.mkdir(dir, { recursive: true });
+  const ps = "$ErrorActionPreference='Stop'; $f=[IO.File]::OpenRead(" + psq(path) + "); $b=New-Object byte[] " + CH + "; $k=0; while(($n=$f.Read($b,0," + CH + ")) -gt 0){ $o=[IO.File]::Create(" + psq(dir) + "+'/p'+$k); $o.Write($b,0,$n); $o.Close(); $k++ }; $f.Close()";
+  try {
+    await run("powershell", [
+      "-NoProfile",
+      "-ExecutionPolicy",
+      "Bypass",
+      "-EncodedCommand",
+      psEnc(ps)
+    ]);
+    const parts = [];
+    for (let k = 0; k * CH < size; k++) parts.push(await desk.fs.readFile(dir + "/p" + k));
+    return new Blob(parts);
+  } finally {
+    desk.shell.trashItem(dir).catch(
+      () => desk.fs.rm(dir, { recursive: true, force: true }).catch((e) => logErr("stage/media:readBytesWin", e))
+    );
+  }
+}
+async function readBytes(path) {
+  try {
+    return await desk.fs.readFile(path);
+  } catch (e) {
+    if (!/^EFBIG/.test(String(e.message))) throw e;
+    const st = await desk.fs.stat(path);
+    const CH = 393216;
+    const parts = [];
+    if (isWinNow()) return readBytesWin(path, st.size);
+    for (let k = 0; k * CH < st.size; k++) {
+      const r = await desk.childProcess.exec(
+        'dd if="' + path + '" bs=' + CH + " skip=" + k + " count=1 2>/dev/null | base64"
+      );
+      if (r.truncated || r.code !== 0) throw new Error("EFBIG: plik za duży do podglądu w oknie");
+      const bin = atob(r.stdout.replace(/\s+/g, ""));
+      const u = new Uint8Array(bin.length);
+      for (let x = 0; x < bin.length; x++) u[x] = bin.charCodeAt(x);
+      parts.push(u);
+    }
+    return new Blob(parts);
+  }
+}
+var blobP = /* @__PURE__ */ new Map();
+function ensureBlob(i) {
+  if (blobs.has(i.id)) return Promise.resolve(blobs.get(i.id));
+  if (blobP.has(i.id)) return blobP.get(i.id);
+  const p = (async () => {
+    const { dir, file } = localPath(i);
+    const ok = file + ".ok";
+    if (!await desk.fs.exists(file) || !await desk.fs.exists(ok)) {
+      await desk.fs.mkdir(dir, { recursive: true });
+      await desk.fs.rm(ok, { force: true }).catch((e) => logErr("stage/media:ensureBlob", e));
+      await run("curl", ["-L", "-sS", "--fail", "-o", file, i.url]);
+      await desk.fs.writeFile(ok, new TextEncoder().encode(String(Date.now())));
+    }
+    const bytes = await readBytes(file);
+    const url = URL.createObjectURL(new Blob([bytes], { type: mime(i) }));
+    blobs.set(i.id, url);
+    return url;
+  })();
+  blobP.set(i.id, p);
+  p.then(
+    () => blobP.delete(i.id),
+    () => blobP.delete(i.id)
+  );
+  return p;
+}
+var healed = /* @__PURE__ */ new Set();
+function badAsset(i) {
+  if (!i || !i.assetId || healed.has(i.id) || !studioDb) return false;
+  healed.add(i.id);
+  log("Podgląd " + (i.code || "") + " był uszkodzony, wczytuję od nowa");
+  studioDb.doc("items/" + i.id).update({ assetId: null }).catch((e) => logErr("stage/media:badAsset", e));
+  return true;
+}
+var syncing = /* @__PURE__ */ new Set();
+async function syncAsset(i, blobUrl) {
+  if (i.assetId || syncing.has(i.id) || !assets || !studioDb) return;
+  syncing.add(i.id);
+  try {
+    const b = await (await fetch(blobUrl)).blob();
+    if (b.size > PREVIEW_MAX_BYTES) return;
+    const r = await assets.upload(b, { type: mime(i) });
+    await studioDb.doc("items/" + i.id).update({ assetId: r.id });
+    log("OK podgląd " + i.code + " zapisany w Claude");
+  } catch (e) {
+    log("BŁĄD zapis podglądu " + (e.code || e.message || ""));
+  }
+}
+
 // src/js/files/folder-picker.js
 function studioPickFolder(start2) {
   return new Promise((resolve) => {
@@ -11393,175 +11659,345 @@ async function pickFolder(start2) {
   return r === void 0 ? studioPickFolder(start2) : r;
 }
 
-// src/js/campaigns/save-menu.js
-var chevron = () => {
-  const ns = "http://www.w3.org/2000/svg";
-  const sv = document.createElementNS(ns, "svg");
-  sv.setAttribute("viewBox", "0 0 12 12");
-  sv.setAttribute("width", "11");
-  sv.setAttribute("height", "11");
-  sv.setAttribute("aria-hidden", "true");
-  const pth = document.createElementNS(ns, "path");
-  pth.setAttribute("d", "M2.5 4.5 6 8l3.5-3.5");
-  pth.setAttribute("fill", "none");
-  pth.setAttribute("stroke", "currentColor");
-  pth.setAttribute("stroke-width", "1.5");
-  sv.append(pth);
-  return sv;
-};
-function pickLabel(btn, fixed, full) {
-  btn.replaceChildren(
-    ...fixed ? [folderIcon(), el("b", { textContent: nicePath(full).name })] : [el("b", { textContent: "Pytaj" })],
-    chevron()
-  );
-  btn.title = fixed ? "Zapisuje od razu do: " + full : "Za każdym razem zapyta, gdzie zapisać";
-}
-function openSaveMenu(kind, btn) {
-  const old = document.querySelector(".smenu");
-  if (old) {
-    old.remove();
-    if (old.dataset.kind === kind) return;
-  }
-  const c = curCamp();
-  if (!c) return;
-  const dl = kind === "dl", key = dl ? "saveDisk" : "expDisk", fkey = dl ? "folder" : "exportDir";
-  const fixed = !!c[key], folder = String(c[fkey] || "").trim() ? expandHome(c[fkey]) : "";
-  const m = el("div", { className: "smenu", role: "menu" });
-  const { item, out, esc } = setupSaveMenu({ m, kind, btn, fixed, key, folder });
-  item("+", "Wybierz inny folder…", "", async () => {
-    if (!await diskReady()) return;
-    const d = await pickFolder(
-      folder || (dl ? c.lastDir : c.lastExpDir) || expandHome("~/Downloads")
+// src/js/campaigns/sidebar.js
+function renderCamps() {
+  const box = $("camps");
+  box.replaceChildren();
+  if (!studioDb) {
+    box.append(
+      el("p", {
+        className: "note",
+        textContent: "Kartoteka jest dostępna po otwarciu tej strony w Claude na Twoim koncie."
+      })
     );
-    if (d) saveSet({ [key]: true, [fkey]: d });
-  });
-  addSaveMenuActions({ folder, dl, m, item, c, btn });
-  document.addEventListener("mousedown", out, true);
-  document.addEventListener("keydown", esc, true);
-  const first = m.querySelector("button");
-  if (first) first.focus();
-}
-function setupSaveMenu({ m, kind, btn, fixed, key, folder }) {
-  m.dataset.kind = kind;
-  const close = () => {
-    m.remove();
-    document.removeEventListener("mousedown", out, true);
-    document.removeEventListener("keydown", esc, true);
-  };
-  const out = (e) => {
-    if (!m.contains(e.target) && e.target !== btn && !btn.contains(e.target)) close();
-  };
-  const esc = (e) => {
-    if (e.key === "Escape") {
-      close();
-      btn.focus();
-    }
-  };
-  const item = (mark, label, sub, fn) => {
+    return;
+  }
+  const live = liveCamps();
+  if (!live.length)
+    box.append(
+      el("p", {
+        className: "note",
+        textContent: "Nie ma jeszcze kampanii. Dodaj pierwszą z projektów w Higgsfield."
+      })
+    );
+  for (const c of live) {
     const b = el(
       "button",
-      { type: "button", role: "menuitem" },
-      el("span", { className: "mk", textContent: mark }),
-      el("span", {}, label, ...sub ? [el("small", { textContent: sub })] : [])
+      { className: "camp" },
+      el("span", { textContent: c.name }),
+      el("span", { textContent: c.count != null ? String(c.count) : "" })
     );
-    b.onclick = () => {
-      close();
-      fn();
+    b.setAttribute("aria-current", String(c.id === campaign));
+    b.onclick = (e) => campMenuHit(e.clientX, b.getBoundingClientRect()) ? campMenu(b, c) : selectCamp(c.id);
+    b.oncontextmenu = (e) => {
+      e.preventDefault();
+      campMenu(b, c);
     };
-    m.append(b);
-    return b;
-  };
-  item(fixed ? "✓" : "", "Pytaj za każdym razem", "", () => saveSet({ [key]: false }));
-  if (folder) {
-    const n = nicePath(folder);
-    item(fixed ? "✓" : "", n.name, n.path, () => saveSet({ [key]: true }));
+    box.append(b);
   }
-  return { item, out, esc };
 }
-function addSaveMenuActions({ folder, dl, m, item, c, btn }) {
-  if (folder || dl) m.append(el("div", { className: "sep" }));
-  if (folder)
-    item(
-      "↗",
-      isWinNow() ? "Pokaż w Eksploratorze" : "Pokaż w Finderze",
-      "",
-      () => openDirOf(folder)
-    );
-  if (dl) {
-    const b = item(
-      "",
-      "Dziel na podfoldery",
-      "Wideo / Obrazy / Dźwięk",
-      () => saveSet({ splitDirs: !c.splitDirs })
-    );
-    b.querySelector(".mk").replaceChildren(
-      el("span", { className: "cb", textContent: c.splitDirs ? "✓" : "" })
-    );
-  }
-  document.body.append(m);
-  const r = btn.getBoundingClientRect();
-  m.style.left = Math.max(8, Math.min(r.left, innerWidth - 258)) + "px";
-  const top = r.bottom + 6;
-  m.style.top = (top + m.offsetHeight > innerHeight - 8 ? Math.max(8, r.top - 6 - m.offsetHeight) : top) + "px";
+function campMenuHit(x, rect) {
+  return x > 0 && x >= rect.right - CAMP_MENU_ZONE_PX;
 }
-var PL_DIRS = {
-  Desktop: "Biurko",
-  Downloads: "Pobrane",
-  Movies: "Filmy",
-  Videos: "Wideo",
-  Documents: "Dokumenty",
-  Pictures: "Obrazy"
-};
-function saveSet(d) {
+function campMenu(anchor, c) {
+  menu(anchor, [{ label: "Usuń kampanię", run: () => askRemoveCamp(c) }]);
+}
+function renderSet() {
   const c = curCamp();
-  if (!c || !studioDb) return;
-  Object.assign(c, d);
-  studioDb.doc("campaigns/" + c.id).update(d).catch((e) => log("BŁĄD ustawienia kampanii " + e.code));
-  renderSet();
+  $("campSet").hidden = !c;
+  if (!c) return;
+  const app = hasDisk();
+  $("setWeb").hidden = app;
+  $("setApp").hidden = !app;
+  if (!app) {
+    const st = instState || "unavailable";
+    const b = $("instBtn");
+    const n = $("instNote");
+    b.hidden = !(st === "available" || st === "installed");
+    b.textContent = st === "installed" ? "Otwórz aplikację" : "Zainstaluj aplikację";
+    n.hidden = st === "available" || st === "installed";
+    n.textContent = "Aplikację zainstalujesz z Claude na komputerze: menu „⋯” tego okna, „Zainstaluj jako aplikację”.";
+    return;
+  }
+  showDiskPermission();
+  pickLabel($("dlPick"), !!c.saveDisk, campFolder(c));
+  pickLabel($("exPick"), !!c.expDisk, exportFolder(c));
 }
-async function download() {
-  const i = curItem();
-  if (!i) return;
-  downloadItems([i]);
+function showDiskPermission() {
+  (diskOk ? Promise.resolve("granted") : desk.permissions.state("full-access").catch(() => "unavailable")).then((st) => {
+    let box = $("diskPerm");
+    if (!box) {
+      box = el("div", { id: "diskPerm", className: "dperm" });
+      $("setApp").prepend(box);
+    }
+    if (st === "granted") {
+      setDiskOk(true);
+      box.hidden = true;
+      warmMacDialog();
+      return;
+    }
+    const nt = el("div", { className: "note dnote" });
+    const done = () => {
+      setDiskOk(true);
+      box.hidden = true;
+    };
+    const b = el("button", { className: "dbtn", textContent: "Zezwól" });
+    b.onclick = async () => {
+      b.disabled = true;
+      const ok = await askDisk(nt);
+      b.disabled = false;
+      if (ok) done();
+      else if (!nt.querySelector("button")) nt.append(" ", manageBtn(nt, done));
+    };
+    box.replaceChildren(
+      el(
+        "div",
+        { className: "drow" },
+        el("span", { className: "ddot" }),
+        el("span", { textContent: "Brak dostępu do dysku" }),
+        b
+      ),
+      nt
+    );
+    box.hidden = false;
+  });
 }
-function bindSaveButtons() {
-  $("dlBtn").onclick = download;
-  $("dlPick").onclick = () => openSaveMenu("dl", $("dlPick"));
-  $("exPick").onclick = () => openSaveMenu("ex", $("exPick"));
+function bindSidebar() {
+  $("instBtn").onclick = async () => {
+    if (!desk || !desk.install) return;
+    const st = instState;
+    const r = await (st === "installed" && desk.install.open ? desk.install.open() : desk.install.request()).catch(() => "failed");
+    if (r === "installed") {
+      setInstState("installed");
+      renderSet();
+    }
+  };
 }
 
-// src/js/files/paths.js
-var fwd = (p) => String(p || "").replace(/\\/g, "/");
-var osHome = () => desk.os.homedir().then(fwd);
-var osTmp = () => desk.os.tmpdir().then(fwd);
-var isWinNow = () => plat === "win32" || /^[A-Za-z]:/.test(homeDir || "");
-var tailPath = (p, n) => {
-  p = String(p || "");
-  return p.length > n ? "…" + p.slice(-n) : p;
+// src/js/disk/disk.js
+var diskOk;
+function setDiskOk(v) {
+  return diskOk = v;
+}
+var hasDisk = () => !!(desk && desk.fs);
+async function askDisk(note) {
+  const say = (t) => {
+    if (note) note.textContent = t;
+  };
+  let st = await desk.permissions.state("full-access").catch((e) => "błąd: " + (e.message || e));
+  try {
+    if (st === "prompt") {
+      say("Czekam na okno z pytaniem od Claude…");
+      const r = await Promise.race([
+        desk.permissions.request(["full-access"]),
+        new Promise((res) => setTimeout(() => res({ timeout: true }), PERMISSION_WAIT_MS))
+      ]);
+      if (r.timeout) {
+        say("Okno z pytaniem się nie pokazało.");
+        return false;
+      }
+      st = r["full-access"] || st;
+    } else if (st === "denied") {
+      say(
+        "Wcześniej było „Nie zezwalaj”. Otwieram ustawienia uprawnień tej aplikacji: włącz tam dostęp."
+      );
+      await desk.permissions.manage();
+      st = await desk.permissions.state("full-access").catch(() => st);
+    }
+  } catch (e) {
+    st = "błąd: " + (e.message || e);
+  }
+  log("Dostęp do dysku: " + st);
+  if (st === "granted") {
+    diskOk = true;
+    setHomeDir(await osHome().catch(() => homeDir));
+    if (!tmpDir)
+      setTmpDir(String(await osTmp().catch(() => "") || "").replace(/\/+$/, "") || null);
+    say("");
+    renderSet();
+  } else if (st === "unavailable")
+    say(
+      "Claude nie pozwala teraz tej aplikacji na dostęp do dysku (stan: niedostępny). Zamknij okno Studia, otwórz je jeszcze raz z Docka i spróbuj ponownie."
+    );
+  else if (st !== "denied") say("Nie udało się (stan: " + st + ").");
+  return st === "granted";
+}
+async function diskAccessAtStart() {
+  if (!hasDisk()) return false;
+  if (await diskReady()) {
+    diskOk = true;
+    return true;
+  }
+  const st = await desk.permissions.state("full-access").catch(() => "");
+  if (st === "denied") showDiskDenied();
+  return false;
+}
+function showDiskDenied() {
+  const nt = {
+    set textContent(t) {
+      flash(t, null, DISK_DENIED_FLASH_MS);
+    }
+  };
+  const btn = manageBtn(
+    nt,
+    () => flash("Zapis na dysk włączony. Spróbuj jeszcze raz.", null, DISK_DENIED_FLASH_MS)
+  );
+  flash(
+    "Brak zgody na zapis na dysku, więc plik dostaniesz jako link do pobrania.",
+    btn,
+    DISK_DENIED_FLASH_MS
+  );
+}
+function manageBtn(nt, onOk) {
+  const m = el("button", { textContent: "Ustawienia uprawnień" });
+  m.onclick = async () => {
+    try {
+      await desk.permissions.manage();
+    } catch (e) {
+      nt.textContent = "Nie udało się otworzyć ustawień: " + (e.message || e);
+      return;
+    }
+    const st = await desk.permissions.state("full-access").catch(() => "");
+    log("Dostęp do dysku po ustawieniach: " + st);
+    if (st === "granted") {
+      diskOk = true;
+      setHomeDir(await osHome().catch(() => homeDir));
+      if (onOk) onOk();
+      renderSet();
+    } else nt.textContent = "Dostęp nadal wyłączony (stan: " + st + ").";
+  };
+  return m;
+}
+async function diskReady() {
+  if (!hasDisk()) return false;
+  let st = await desk.permissions.state("full-access").catch(() => "unavailable");
+  if (st === "prompt") {
+    const r = await desk.permissions.request(["full-access"]).catch(() => ({}));
+    st = r["full-access"] || st;
+  }
+  if (st !== "granted") return false;
+  if (!homeDir)
+    setHomeDir(
+      await osHome().catch((e) => {
+        logErr("disk/disk:diskReady", e);
+        return null;
+      })
+    );
+  warmMacDialog();
+  return !!homeDir;
+}
+function exportFolder(c) {
+  return expandHome(
+    String(c.exportDir || "").trim() || String(c.folder || "").trim() || "~/Downloads"
+  );
+}
+function campFolder(c) {
+  return expandHome(String(c.folder || "").trim() || "~/Downloads");
+}
+async function deliver(files, opts) {
+  const c = opts.camp || curCamp();
+  if (await diskReady()) {
+    const exp = !!opts.export;
+    const fixed = !!(c && (exp ? c.expDisk : c.saveDisk));
+    let dir, names = files.map((f) => f.name), last = null, ask = true;
+    if (opts.dir) dir = opts.dir;
+    else if (fixed)
+      dir = exp ? exportFolder(c) : campFolder(c) + (c.splitDirs && opts.sub ? "/" + opts.sub : "");
+    else {
+      const start2 = expandHome(
+        c && (exp ? c.lastExpDir || c.exportDir : c.lastDir) || "~/Downloads"
+      );
+      const r = await macSaveDialog(files, start2, opts);
+      if (r === null) return;
+      if (r) {
+        dir = r.dir;
+        names = r.names;
+        last = r.parent;
+        if (files.length === 1) ask = false;
+      } else {
+        dir = await studioPickFolder(start2);
+        last = dir;
+      }
+    }
+    if (!dir) return;
+    if (last && c && studioDb)
+      studioDb.doc("campaigns/" + c.id).update({ [exp ? "lastExpDir" : "lastDir"]: last }).catch((e) => logErr("disk/disk:deliver", e));
+    await resolveFileConflicts({ ask, files, dir, names });
+    const todo = files.map((f, k) => k).filter((k) => names[k]);
+    if (!todo.length) {
+      flash("Nic nie zapisano", null, 4e3);
+      return;
+    }
+    await saveFilesToDisk({ todo, dir, names, files, onProgress: opts.onProgress });
+    return;
+  }
+  await serverDeliver(files, opts);
+}
+async function resolveFileConflicts({ ask, files, dir, names }) {
+  if (ask) {
+    let all = null;
+    for (let k = 0; k < files.length; k++) {
+      if (!await desk.fs.exists(dir + "/" + names[k]).catch(() => false)) continue;
+      let act = all;
+      if (!act) {
+        const a = await askConflict(names[k], dir, k < files.length - 1 ? files.length - k : 0);
+        act = a.act;
+        if (a.all) all = act;
+      }
+      if (act === "skip") names[k] = null;
+      else if (act === "keep") names[k] = await freeName(dir, names[k]);
+    }
+  }
+}
+function curlToFile(url, path, onProgress) {
+  if (!onProgress) return run("curl", ["-L", "-sS", "--fail", "-o", path, url]);
+  const args = ["-L", "--progress-bar", "-S", "--fail", "-o", path, url];
+  return run("curl", args, (text) => {
+    const p = curlPercent(text);
+    if (p !== null) onProgress(p);
+  });
+}
+async function saveFilesToDisk({ todo, dir, names, files, onProgress }) {
+  flash(todo.length === 1 ? "Zapisuję…" : "Zapisuję " + todo.length + " pliki…");
+  try {
+    await desk.fs.mkdir(dir, { recursive: true });
+    for (const k of todo) await curlToFile(files[k].url, dir + "/" + names[k], onProgress);
+    const target = todo.length === 1 ? dir + "/" + names[todo[0]] : dir;
+    const mac = await isMac();
+    const show = el("button", {
+      type: "button",
+      textContent: mac ? "Pokaż w Finderze" : "Pokaż w Eksploratorze"
+    });
+    show.onclick = () => {
+      revealFile(target, mac);
+      $("flash").hidden = true;
+    };
+    flash(
+      todo.length < files.length ? "Zapisano " + todo.length + " z " + files.length : "Zapisano",
+      show,
+      8e3
+    );
+  } catch (e) {
+    $("flash").hidden = true;
+    toast(
+      el("b", { textContent: "Nie udało się zapisać" }),
+      el("span", { textContent: String(e.message || e).slice(0, 200) })
+    );
+  }
+}
+var openDirOf = async (d) => {
+  if (!await diskReady()) return;
+  try {
+    await desk.fs.mkdir(d, { recursive: true });
+    await desk.shell.openPath(d);
+  } catch (e) {
+    toast(
+      el("span", {
+        textContent: "Nie mogę otworzyć folderu. " + String(e.message || e).slice(0, 120)
+      })
+    );
+  }
 };
-function nicePath(full) {
-  let p = fwd(full).replace(/\/+$/, "");
-  const home = homeDir ? fwd(homeDir).replace(/\/+$/, "") : "";
-  if (home && (p === home || p.startsWith(home + "/"))) p = p.slice(home.length);
-  const parts = p.split("/").filter(Boolean).map((x) => PL_DIRS[x] || x);
-  return {
-    name: parts[parts.length - 1] || p || "/",
-    path: parts.length > 1 ? (parts.length > 3 ? "… › " : "") + parts.slice(-3, -1).concat(parts.slice(-1)).join(" › ") : "Folder domowy"
-  };
-}
-var expandHome = (p) => String(p || "").replace(/^~(?=\/|$)/, homeDir || "~").replace(/\/+$/, "");
-function localPath(i) {
-  const c = campaigns.find((x) => x.id === i.campaign);
-  let base = (tmpDir || homeDir) + "/StudioMediow-podglad/" + safeName(c ? c.name : "kampania");
-  base = base.replace(/^~(?=\/|$)/, homeDir).replace(/\/+$/, "");
-  const dir = base + (i.kind === "audio" ? "/Dźwięk" : "/Wideo");
-  return {
-    dir,
-    file: dir + "/" + safeName(
-      i.code + "_" + (i.model || (i.kind === "audio" ? "dzwiek" : "wideo")) + "_" + String(i.jobId || i.id).slice(0, 8)
-    ) + "." + ext(i)
-  };
-}
 
 // src/js/stage/stage.js
 var placeholders = {};
@@ -13138,6 +13574,110 @@ async function uploadWholeFilm(i, tok) {
   await call("media_confirm", { type: "video", media_id: up.id }, { cache: false });
   return { out, up };
 }
+var imageTypeOfUrl = (url) => IMAGE_TYPES[((String(url).split(/[?#]/)[0].match(/\.(\w{2,5})$/) || [])[1] || "").toLowerCase()] || null;
+var imageExt = (type) => Object.keys(IMAGE_TYPES).find((k) => IMAGE_TYPES[k] === type) || "jpg";
+var hasAsset = (i) => /^[\w-]{8,64}$/.test(i.assetId || "");
+async function sniffImageType(url) {
+  const out = asText(
+    await call(
+      "sandbox_exec",
+      {
+        command: "curl -fsSIL " + sq(url) + " | grep -i '^content-type:' | tail -1",
+        timeout_seconds: 40,
+        context: "Checking the file type of the user's image before sending it as a reference"
+      },
+      { cache: false }
+    )
+  );
+  const m = out.match(/content-type:\s*(image\/[\w.+-]+)/i);
+  const t = m && m[1].toLowerCase().replace("image/jpg", "image/jpeg");
+  if (!t) throw new Error("Nie rozpoznałem typu obrazu.");
+  return t;
+}
+async function uploadImageFromUrl(i, tok) {
+  const type = imageTypeOfUrl(i.url) || await sniffImageType(i.url);
+  const up = upInfo(
+    asText(
+      await call(
+        "media_upload",
+        {
+          filename: "obraz_" + safeName(i.code || "obraz") + "." + imageExt(type),
+          content_type: type
+        },
+        { cache: false }
+      )
+    )
+  );
+  if (!up.id || !up.put) throw new Error("Higgsfield nie podał adresu wysyłki.");
+  const d = SANDBOX.image + "/ref_" + tok;
+  const out = asText(
+    await call(
+      "sandbox_exec",
+      {
+        command: "set -e; mkdir -p " + d + "; cd " + d + "; curl -fsSL -o s.bin " + sq(i.url) + "; echo PUT=$(curl -s -o /dev/null -w '%{http_code}' -X PUT -H 'Content-Type: " + type + "' --data-binary @s.bin " + sq(up.put) + "); cd ..; rm -rf ref_" + tok,
+        timeout_seconds: 120,
+        context: "Sending the user's image to Higgsfield again so it can be used as a reference"
+      },
+      { cache: false }
+    )
+  );
+  if (!/PUT=200/.test(out)) throw new Error("Nie udało się wysłać obrazu do Higgsfielda.");
+  await call("media_confirm", { type: "image", media_id: up.id }, { cache: false });
+  return up.id;
+}
+async function uploadImageFromAsset(pane, i, tok) {
+  const blob = await (await fetch("/_blob/" + i.assetId)).blob();
+  const f = { kind: "image", name: "obraz_" + safeName(i.code || "obraz") + ".jpg", file: blob };
+  const { up } = await finishRefUpload(f, pane, tok);
+  return up.id;
+}
+async function uploadItemImage(pane, i, tok) {
+  if (/^https:\/\//.test(i.url || "")) {
+    try {
+      return await uploadImageFromUrl(i, tok);
+    } catch (e) {
+      if (!hasAsset(i)) throw e;
+      logErr("refs/upload:uploadItemImage", e);
+    }
+  }
+  if (hasAsset(i)) return await uploadImageFromAsset(pane, i, tok);
+  throw new Error("Ten obraz nie ma pliku, który da się wysłać.");
+}
+function rememberMediaId(i, mediaId) {
+  if (!studioDb) return;
+  studioDb.doc("items/" + i.id).update({ mediaId }).catch((e) => logErr("refs/upload:rememberMediaId", e));
+}
+async function prepItemImage(pane, s) {
+  const i = allItems.find((x) => x.id === s.itemId);
+  if (!i) {
+    s.status = "error";
+    s.msg = "Nie ma już tego obrazu.";
+    return refsChanged(pane);
+  }
+  const tok = s.tok = rid();
+  s.msg = "";
+  const id = i.jobId || i.mediaId;
+  if (id) {
+    Object.assign(s, { value: id, status: "ready" });
+    return refsChanged(pane);
+  }
+  s.status = "prep";
+  s.value = null;
+  refsChanged(pane);
+  try {
+    const mediaId = await uploadItemImage(pane, i, tok);
+    rememberMediaId(i, mediaId);
+    if (s.tok !== tok || !slotLive(pane, s)) return;
+    Object.assign(s, { value: mediaId, status: "ready" });
+  } catch (e) {
+    if (s.tok !== tok) return;
+    s.status = "error";
+    s.msg = "Nie udało się przygotować obrazu " + (i.code || "") + ". Kliknij „Ponów”.";
+    logErr("refs/upload:prepItemImage", e);
+    log("BŁĄD obraz-referencja " + (i.code || "") + " " + String(e.message || e).slice(0, 160));
+  }
+  if (slotLive(pane, s)) refsChanged(pane);
+}
 async function probeDur(pane, s, i) {
   try {
     const out = asText(
@@ -13697,28 +14237,32 @@ function refuseDuplicateItem({ i, list, o, pane, ri }) {
     const ex = list.find((z) => z.itemId === i.id);
     if (ex) return dupNotice(pane, ex, (i.code || "Ten obraz") + " jest już w panelu");
   }
-  if (!i.jobId)
+  const id = i.jobId || i.mediaId;
+  if (!id && !i.url && !i.assetId)
     return toast(
       el("span", {
-        textContent: (i.code || "Ten obraz") + " nie ma numeru zadania w Higgsfieldzie, więc nie da się go podać modelowi."
+        textContent: (i.code || "Ten obraz") + " nie ma zapisanego pliku, więc nie da się użyć go jako wzoru. Dodaj obraz z komputera albo wygeneruj go jeszcze raz."
       })
     );
-  pushItemRef({ list, i, o, pane, ri });
+  const s = pushItemRef({ list, i, o, pane, ri, value: id || null });
+  if (!id) prepItemImage(pane, s);
   return CONTINUE;
 }
-function pushItemRef({ list, i, o, pane, ri }) {
-  list.push({
+function pushItemRef({ list, i, o, pane, ri, value }) {
+  const s = {
     id: rid(),
     src: "item",
     kind: "image",
     itemId: i.id,
     code: i.code,
-    value: i.jobId,
-    status: "ready",
+    value,
+    status: value ? "ready" : "prep",
     thumb: i.posterId ? "/_blob/" + i.posterId : i.assetId ? "/_blob/" + i.assetId : "",
     big: i.assetId && /^[\w-]{8,64}$/.test(i.assetId) ? "/_blob/" + i.assetId : "",
     role: o.role || defaultRole(pane, ri, list)
-  });
+  };
+  list.push(s);
+  return s;
 }
 function addFileRefs(pane, files) {
   const all = [...files];
@@ -14084,7 +14628,7 @@ function buildRefErrorRetry(s, pane, mid) {
       textContent: "Ponów",
       title: s.msg || ""
     });
-    rt.onclick = () => s.src === "file" ? s.file ? uploadFileRef(pane, s) : toast(el("span", { textContent: "Dodaj ten plik jeszcze raz." })) : isVid(s) ? prepWhole(pane, s) : prepFrame(pane, s);
+    rt.onclick = () => s.src === "file" ? s.file ? uploadFileRef(pane, s) : toast(el("span", { textContent: "Dodaj ten plik jeszcze raz." })) : isVid(s) ? prepWhole(pane, s) : s.kind === "image" ? prepItemImage(pane, s) : prepFrame(pane, s);
     mid.append(el("div", { className: "note rerr", textContent: s.msg || "" }), rt);
   }
   const x = el("button", {
@@ -14824,9 +15368,10 @@ async function generateImage(from) {
   const codes = newCodes(n, from);
   const now = Date.now();
   const refs = [];
+  const folders = foldersForNew();
   iBusy = true;
   updateImageGo();
-  await saveImageDocs({ n, refs, from, camp, codes, p, m, now });
+  await saveImageDocs({ n, refs, from, camp, codes, p, m, now, folders });
   await submitImageJob({ refs, p, camp, n });
   if (kindFilter === "video") {
     setKindFilter("all");
@@ -14835,7 +15380,7 @@ async function generateImage(from) {
   }
   return { ids: refs.map((r) => r.id), codes };
 }
-async function saveImageDocs({ n, refs, from, camp, codes, p, m, now }) {
+async function saveImageDocs({ n, refs, from, camp, codes, p, m, now, folders }) {
   try {
     for (let k = 0; k < n; k++) {
       const ref = studioDb.collection("items").doc();
@@ -14860,7 +15405,8 @@ async function saveImageDocs({ n, refs, from, camp, codes, p, m, now }) {
         createdAt: now + (n - k),
         rating: "",
         note: "",
-        by: genBy || "panel"
+        by: genBy || "panel",
+        ...folders ? { folders } : {}
       });
     }
   } catch (e) {
@@ -14990,6 +15536,7 @@ function startLivePush() {
 }
 
 // src/js/claude-ops/generation.js
+var genFolders = null;
 var filledOp;
 var genBy;
 var genOp;
@@ -15087,6 +15634,9 @@ async function goFromPanel(pane) {
   } catch (e) {
     logErr("claude-ops/generation:goFromPanel#2", e);
   }
+}
+function foldersForNew() {
+  return genBy === "chat" ? genFolders : openFolderIds();
 }
 function setManual(on) {
   manual = !!on;
@@ -15204,6 +15754,7 @@ async function runGenOps() {
     genOp = null;
     return;
   }
+  genFolders = openFolderIds();
   const { hidden, showBtn } = startGenOps(pane, d);
   return await runPanelOps({ pane, d, hidden, showBtn });
 }
@@ -15241,6 +15792,7 @@ async function runPanelOps({ pane, d, hidden, showBtn }) {
     );
   } finally {
     genOp = null;
+    genFolders = null;
   }
 }
 function startGenOps(pane, d) {
@@ -15549,6 +16101,8 @@ function createGenerationDoc(from, camp, p) {
     note: "",
     by: genBy || "panel"
   };
+  const folders = foldersForNew();
+  if (folders) doc.folders = folders;
   $("goBtn").disabled = true;
   return { ref, code, doc };
 }
@@ -16066,7 +16620,13 @@ function resetCampaignView(id) {
     unsubVoices();
     unsubVoices = null;
   }
-  ls.set("sm.camp", id);
+  if (id) ls.set("sm.camp", id);
+  else ls.remove("sm.camp");
+  if (!id && unsubOps) {
+    unsubOps();
+    unsubOps = null;
+    setOps([]);
+  }
   if (unsubItems) {
     unsubItems();
     unsubItems = null;
@@ -16320,336 +16880,8 @@ var isGridKind = (i) => kindOf(i) === "video" || kindOf(i) === "image";
 var byKindF = (rows) => kindFilter === "video" ? rows.filter((i) => kindOf(i) === "video") : kindFilter === "image" ? rows.filter((i) => kindOf(i) === "image") : rows;
 var campItems = () => allItems.filter((i) => !i.removed && (appMode === "audio" ? kindOf(i) === "audio" : isGridKind(i))).slice().sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
 var curItem = () => allItems.find((i) => i.id === curItemId) || null;
+var liveCamps = () => campaigns.filter((c) => !c.removed);
 var curCamp = () => campaigns.find((c) => c.id === campaign) || null;
-
-// src/js/disk/disk.js
-var diskOk;
-function setDiskOk(v) {
-  return diskOk = v;
-}
-var hasDisk = () => !!(desk && desk.fs);
-async function askDisk(note) {
-  const say = (t) => {
-    if (note) note.textContent = t;
-  };
-  let st = await desk.permissions.state("full-access").catch((e) => "błąd: " + (e.message || e));
-  try {
-    if (st === "prompt") {
-      say("Czekam na okno z pytaniem od Claude…");
-      const r = await Promise.race([
-        desk.permissions.request(["full-access"]),
-        new Promise((res) => setTimeout(() => res({ timeout: true }), PERMISSION_WAIT_MS))
-      ]);
-      if (r.timeout) {
-        say("Okno z pytaniem się nie pokazało.");
-        return false;
-      }
-      st = r["full-access"] || st;
-    } else if (st === "denied") {
-      say(
-        "Wcześniej było „Nie zezwalaj”. Otwieram ustawienia uprawnień tej aplikacji: włącz tam dostęp."
-      );
-      await desk.permissions.manage();
-      st = await desk.permissions.state("full-access").catch(() => st);
-    }
-  } catch (e) {
-    st = "błąd: " + (e.message || e);
-  }
-  log("Dostęp do dysku: " + st);
-  if (st === "granted") {
-    diskOk = true;
-    setHomeDir(await osHome().catch(() => homeDir));
-    if (!tmpDir)
-      setTmpDir(String(await osTmp().catch(() => "") || "").replace(/\/+$/, "") || null);
-    say("");
-    renderSet();
-  } else if (st === "unavailable")
-    say(
-      "Claude nie pozwala teraz tej aplikacji na dostęp do dysku (stan: niedostępny). Zamknij okno Studia, otwórz je jeszcze raz z Docka i spróbuj ponownie."
-    );
-  else if (st !== "denied") say("Nie udało się (stan: " + st + ").");
-  return st === "granted";
-}
-async function diskAccessAtStart() {
-  if (!hasDisk()) return false;
-  if (await diskReady()) {
-    diskOk = true;
-    return true;
-  }
-  const st = await desk.permissions.state("full-access").catch(() => "");
-  if (st === "denied") showDiskDenied();
-  return false;
-}
-function showDiskDenied() {
-  const nt = {
-    set textContent(t) {
-      flash(t, null, DISK_DENIED_FLASH_MS);
-    }
-  };
-  const btn = manageBtn(
-    nt,
-    () => flash("Zapis na dysk włączony. Spróbuj jeszcze raz.", null, DISK_DENIED_FLASH_MS)
-  );
-  flash(
-    "Brak zgody na zapis na dysku, więc plik dostaniesz jako link do pobrania.",
-    btn,
-    DISK_DENIED_FLASH_MS
-  );
-}
-function manageBtn(nt, onOk) {
-  const m = el("button", { textContent: "Ustawienia uprawnień" });
-  m.onclick = async () => {
-    try {
-      await desk.permissions.manage();
-    } catch (e) {
-      nt.textContent = "Nie udało się otworzyć ustawień: " + (e.message || e);
-      return;
-    }
-    const st = await desk.permissions.state("full-access").catch(() => "");
-    log("Dostęp do dysku po ustawieniach: " + st);
-    if (st === "granted") {
-      diskOk = true;
-      setHomeDir(await osHome().catch(() => homeDir));
-      if (onOk) onOk();
-      renderSet();
-    } else nt.textContent = "Dostęp nadal wyłączony (stan: " + st + ").";
-  };
-  return m;
-}
-async function diskReady() {
-  if (!hasDisk()) return false;
-  let st = await desk.permissions.state("full-access").catch(() => "unavailable");
-  if (st === "prompt") {
-    const r = await desk.permissions.request(["full-access"]).catch(() => ({}));
-    st = r["full-access"] || st;
-  }
-  if (st !== "granted") return false;
-  if (!homeDir)
-    setHomeDir(
-      await osHome().catch((e) => {
-        logErr("disk/disk:diskReady", e);
-        return null;
-      })
-    );
-  warmMacDialog();
-  return !!homeDir;
-}
-function exportFolder(c) {
-  return expandHome(
-    String(c.exportDir || "").trim() || String(c.folder || "").trim() || "~/Downloads"
-  );
-}
-function campFolder(c) {
-  return expandHome(String(c.folder || "").trim() || "~/Downloads");
-}
-async function deliver(files, opts) {
-  const c = opts.camp || curCamp();
-  if (await diskReady()) {
-    const exp = !!opts.export;
-    const fixed = !!(c && (exp ? c.expDisk : c.saveDisk));
-    let dir, names = files.map((f) => f.name), last = null, ask = true;
-    if (opts.dir) dir = opts.dir;
-    else if (fixed)
-      dir = exp ? exportFolder(c) : campFolder(c) + (c.splitDirs && opts.sub ? "/" + opts.sub : "");
-    else {
-      const start2 = expandHome(
-        c && (exp ? c.lastExpDir || c.exportDir : c.lastDir) || "~/Downloads"
-      );
-      const r = await macSaveDialog(files, start2, opts);
-      if (r === null) return;
-      if (r) {
-        dir = r.dir;
-        names = r.names;
-        last = r.parent;
-        if (files.length === 1) ask = false;
-      } else {
-        dir = await studioPickFolder(start2);
-        last = dir;
-      }
-    }
-    if (!dir) return;
-    if (last && c && studioDb)
-      studioDb.doc("campaigns/" + c.id).update({ [exp ? "lastExpDir" : "lastDir"]: last }).catch((e) => logErr("disk/disk:deliver", e));
-    await resolveFileConflicts({ ask, files, dir, names });
-    const todo = files.map((f, k) => k).filter((k) => names[k]);
-    if (!todo.length) {
-      flash("Nic nie zapisano", null, 4e3);
-      return;
-    }
-    await saveFilesToDisk({ todo, dir, names, files, onProgress: opts.onProgress });
-    return;
-  }
-  await serverDeliver(files, opts);
-}
-async function resolveFileConflicts({ ask, files, dir, names }) {
-  if (ask) {
-    let all = null;
-    for (let k = 0; k < files.length; k++) {
-      if (!await desk.fs.exists(dir + "/" + names[k]).catch(() => false)) continue;
-      let act = all;
-      if (!act) {
-        const a = await askConflict(names[k], dir, k < files.length - 1 ? files.length - k : 0);
-        act = a.act;
-        if (a.all) all = act;
-      }
-      if (act === "skip") names[k] = null;
-      else if (act === "keep") names[k] = await freeName(dir, names[k]);
-    }
-  }
-}
-function curlToFile(url, path, onProgress) {
-  if (!onProgress) return run("curl", ["-L", "-sS", "--fail", "-o", path, url]);
-  const args = ["-L", "--progress-bar", "-S", "--fail", "-o", path, url];
-  return run("curl", args, (text) => {
-    const p = curlPercent(text);
-    if (p !== null) onProgress(p);
-  });
-}
-async function saveFilesToDisk({ todo, dir, names, files, onProgress }) {
-  flash(todo.length === 1 ? "Zapisuję…" : "Zapisuję " + todo.length + " pliki…");
-  try {
-    await desk.fs.mkdir(dir, { recursive: true });
-    for (const k of todo) await curlToFile(files[k].url, dir + "/" + names[k], onProgress);
-    const target = todo.length === 1 ? dir + "/" + names[todo[0]] : dir;
-    const mac = await isMac();
-    const show = el("button", {
-      type: "button",
-      textContent: mac ? "Pokaż w Finderze" : "Pokaż w Eksploratorze"
-    });
-    show.onclick = () => {
-      revealFile(target, mac);
-      $("flash").hidden = true;
-    };
-    flash(
-      todo.length < files.length ? "Zapisano " + todo.length + " z " + files.length : "Zapisano",
-      show,
-      8e3
-    );
-  } catch (e) {
-    $("flash").hidden = true;
-    toast(
-      el("b", { textContent: "Nie udało się zapisać" }),
-      el("span", { textContent: String(e.message || e).slice(0, 200) })
-    );
-  }
-}
-var openDirOf = async (d) => {
-  if (!await diskReady()) return;
-  try {
-    await desk.fs.mkdir(d, { recursive: true });
-    await desk.shell.openPath(d);
-  } catch (e) {
-    toast(
-      el("span", {
-        textContent: "Nie mogę otworzyć folderu. " + String(e.message || e).slice(0, 120)
-      })
-    );
-  }
-};
-
-// src/js/campaigns/sidebar.js
-function renderCamps() {
-  const box = $("camps");
-  box.replaceChildren();
-  if (!studioDb) {
-    box.append(
-      el("p", {
-        className: "note",
-        textContent: "Kartoteka jest dostępna po otwarciu tej strony w Claude na Twoim koncie."
-      })
-    );
-    return;
-  }
-  if (!campaigns.length)
-    box.append(
-      el("p", {
-        className: "note",
-        textContent: "Nie ma jeszcze kampanii. Dodaj pierwszą z projektów w Higgsfield."
-      })
-    );
-  for (const c of campaigns) {
-    const b = el(
-      "button",
-      { className: "camp" },
-      el("span", { textContent: c.name }),
-      el("span", { textContent: c.count != null ? String(c.count) : "" })
-    );
-    b.setAttribute("aria-current", String(c.id === campaign));
-    b.onclick = () => selectCamp(c.id);
-    box.append(b);
-  }
-}
-function renderSet() {
-  const c = curCamp();
-  $("campSet").hidden = !c;
-  if (!c) return;
-  const app = hasDisk();
-  $("setWeb").hidden = app;
-  $("setApp").hidden = !app;
-  if (!app) {
-    const st = instState || "unavailable";
-    const b = $("instBtn");
-    const n = $("instNote");
-    b.hidden = !(st === "available" || st === "installed");
-    b.textContent = st === "installed" ? "Otwórz aplikację" : "Zainstaluj aplikację";
-    n.hidden = st === "available" || st === "installed";
-    n.textContent = "Aplikację zainstalujesz z Claude na komputerze: menu „⋯” tego okna, „Zainstaluj jako aplikację”.";
-    return;
-  }
-  showDiskPermission();
-  pickLabel($("dlPick"), !!c.saveDisk, campFolder(c));
-  pickLabel($("exPick"), !!c.expDisk, exportFolder(c));
-}
-function showDiskPermission() {
-  (diskOk ? Promise.resolve("granted") : desk.permissions.state("full-access").catch(() => "unavailable")).then((st) => {
-    let box = $("diskPerm");
-    if (!box) {
-      box = el("div", { id: "diskPerm", className: "dperm" });
-      $("setApp").prepend(box);
-    }
-    if (st === "granted") {
-      setDiskOk(true);
-      box.hidden = true;
-      warmMacDialog();
-      return;
-    }
-    const nt = el("div", { className: "note dnote" });
-    const done = () => {
-      setDiskOk(true);
-      box.hidden = true;
-    };
-    const b = el("button", { className: "dbtn", textContent: "Zezwól" });
-    b.onclick = async () => {
-      b.disabled = true;
-      const ok = await askDisk(nt);
-      b.disabled = false;
-      if (ok) done();
-      else if (!nt.querySelector("button")) nt.append(" ", manageBtn(nt, done));
-    };
-    box.replaceChildren(
-      el(
-        "div",
-        { className: "drow" },
-        el("span", { className: "ddot" }),
-        el("span", { textContent: "Brak dostępu do dysku" }),
-        b
-      ),
-      nt
-    );
-    box.hidden = false;
-  });
-}
-function bindSidebar() {
-  $("instBtn").onclick = async () => {
-    if (!desk || !desk.install) return;
-    const st = instState;
-    const r = await (st === "installed" && desk.install.open ? desk.install.open() : desk.install.request()).catch(() => "failed");
-    if (r === "installed") {
-      setInstState("installed");
-      renderSet();
-    }
-  };
-}
 
 // src/js/mix/elevenlabs.js
 var noEL;
@@ -16969,6 +17201,7 @@ function warnWhenDbSlow() {
   );
   return timer;
 }
+var startPicked = false;
 function watchCampaigns(timer) {
   studioDb.collection("campaigns").onSnapshot(
     (snap) => {
@@ -16976,10 +17209,12 @@ function watchCampaigns(timer) {
       setCampaigns(
         snap.docs.map((d) => Object.assign({ id: d.id }, d.data())).sort((a, b) => String(a.name).localeCompare(String(b.name), "pl"))
       );
-      if (!campaign && campaigns.length) {
-        let saved = null;
-        saved = ls.get("sm.camp");
-        selectCamp(campaigns.some((c) => c.id === saved) ? saved : campaigns[0].id);
+      if (campaign && (curCamp() || {}).removed) selectCamp(null);
+      const live = liveCamps();
+      if (!campaign && live.length && !startPicked) {
+        startPicked = true;
+        const saved = ls.get("sm.camp");
+        selectCamp(live.some((c) => c.id === saved) ? saved : live[0].id);
       } else {
         renderCamps();
         renderSet();
@@ -17005,7 +17240,7 @@ function freeCode(taken) {
   while (used.has(nextLetter(n)) || taken.has(nextLetter(n))) n++;
   return nextLetter(n) + "1";
 }
-async function addVideoFile(file, taken) {
+async function addVideoFile(file, taken, folders) {
   const { url, mediaId, dur } = await uploadVideoFile(file);
   const code = freeCode(taken);
   taken.add(codeLetters(code));
@@ -17026,7 +17261,8 @@ async function addVideoFile(file, taken) {
     createdAt: now,
     rating: "",
     note: "",
-    by: "file"
+    by: "file",
+    ...folders ? { folders } : {}
   });
   return code;
 }
@@ -17050,13 +17286,14 @@ async function addVideoFiles(files) {
       el("span", { textContent: "Poczekaj, aż skończy się wysyłanie poprzedniego filmu." })
     );
   dropBusy = true;
+  const folders = openFolderIds();
   const added = [];
   const taken = /* @__PURE__ */ new Set();
   try {
     for (const f of files) {
       toast(el("span", { textContent: "Wysyłam „" + f.name + "”…" }));
       try {
-        added.push(await addVideoFile(f, taken));
+        added.push(await addVideoFile(f, taken, folders));
       } catch (e) {
         toastDropError(f, e, added);
         return;
