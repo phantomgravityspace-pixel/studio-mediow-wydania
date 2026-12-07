@@ -1,9 +1,9 @@
 {
-  "version": "2026-12-07.58",
+  "version": "2026-12-07.59",
   "file": "studio.html",
-  "sha256": "1bd718616a6aa13ef834310f41fbd0ba0b34b36eb93589682ad334f448ecdc99",
+  "sha256": "e3d1221ff27a63f7bf62740cad402efcea8491fa4c63664769e7a56f79fb635e",
   "needsCaps": false,
   "notes": [
-    "Paczka 4: pewniejsze sprawdzanie aktualizacji"
+    "Paczka 5: wspólne kampanie (udostępnianie i odświeżanie z projektu)"
   ]
 }

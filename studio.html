@@ -3102,6 +3102,49 @@ details.slog {
   white-space: nowrap;
   overflow: hidden;
 }
+/* ---------- Okno „Udostępnij kampanię” ---------- */
+.sharewin {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 43;
+  width: min(380px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  overflow: auto;
+  background: #1d1d21;
+  border: 1px solid var(--line2);
+  border-radius: 12px;
+  padding: 14px 16px;
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.6);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+}
+.sharewin .x {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  border: 0;
+  background: none;
+  padding: 0 4px;
+  color: var(--muted);
+}
+.sharewin b {
+  padding-right: 24px;
+}
+.sharewin .sharestat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.sharewin .warn:empty {
+  display: none;
+}
 /* =============================================================================
    08-panes.css: Wąskie okna oraz panele generatora: opis, model, stopka z kosztem i wybór rodzaju.
    Kolejność reguł ma znaczenie: przy takim samym pierwszeństwie selektorów wygrywa reguła
@@ -3795,6 +3838,10 @@ textarea.autog {
       <form id="newFold" hidden><input id="foldName" placeholder="np. Do udźwiękowienia" autocomplete="off" maxlength="60"><button type="submit">Dodaj</button></form>
       <p class="note" style="margin-top:6px">Przeciągnij kafelki na folder. Z folderu do folderu przenosi, z Alt/Option kopiuje.</p>
     </div>
+    <div class="foldbox" id="projBox" hidden>
+      <button type="button" id="syncBtn">Odśwież z projektu</button>
+      <p class="note" style="margin-top:6px">Dociąga ujęcia, które ktoś inny dodał do tego projektu w Higgsfield. Niczego nie usuwa.</p>
+    </div>
     <div id="campSet" class="set" hidden>
       <p class="cap">Zapis plików</p>
       <div id="setWeb">
@@ -4108,11 +4155,23 @@ var IMAGE_TYPES = {
 };
 var CAMP_MENU_ZONE_PX = 34;
 var UNDO_CAMP_MS = 1e4;
+var HF_PROJECT_SURFACE = "cinematic_studio";
+var SHARE_ROLES = [
+  ["collaborate", "Współpraca"],
+  ["view", "Tylko oglądanie"],
+  ["admin", "Zarządzanie"]
+];
+var SHARE_ROLE_DEFAULT = "collaborate";
+var SHARE_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+var ASSETS_PAGE_SIZE = 50;
+var ASSETS_MAX_PAGES = 200;
+var ASSETS_JOBS_CHUNK = 12;
+var COLLAB_CAPTION = "Dodane przez współpracownika";
 var SAMPLE_TEXT = "Hi, this is how my voice sounds. I can read your script calmly, warmly, or with real energy.";
 var WINDOW_SIZE = { width: 1360, height: 860, minWidth: 920, minHeight: 600 };
 
 // src/js/config/version.js
-const STUDIO_VER = "2026-12-07.58";
+const STUDIO_VER = "2026-12-07.59";
 
 // src/js/core/session.js
 var mcp = null;
@@ -4477,7 +4536,7 @@ async function saveNewCampaign(name, note) {
     const key = crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random();
     const r = await call(
       "create_project",
-      { name, workspace_id: ws, idempotency_key: key },
+      { name, workspace_id: ws, surface: HF_PROJECT_SURFACE, idempotency_key: key },
       { cache: false }
     );
     const j = asJson(r) || {};
@@ -4489,7 +4548,7 @@ async function saveNewCampaign(name, note) {
         code: "tool_error",
         message: "Higgsfield nie podał numeru projektu. " + t.slice(0, 160)
       };
-    await studioDb.doc("campaigns/" + pid).set({ name, hfProject: pid, hfFolder: fid, createdAt: Date.now() });
+    await studioDb.doc("campaigns/" + pid).set({ name, hfProject: pid, hfFolder: fid, hfWorkspace: ws, createdAt: Date.now() });
     await addDefaultFolders(pid);
     $("projFilter").value = "";
     $("addPanel").hidden = true;
@@ -4509,6 +4568,8 @@ async function addProjectCampaign(p) {
     name: String(p.name || "bez nazwy"),
     hfProject: p.project_id,
     hfFolder: p.default_folder_id || p.project_id,
+    // Projekt udostępniony może leżeć w cudzej przestrzeni roboczej; list_projects podaje właściwą.
+    ...p.workspace_id ? { hfWorkspace: p.workspace_id } : {},
     createdAt: Date.now()
   });
   await addDefaultFolders(p.project_id);
@@ -5867,6 +5928,12 @@ function firstFreeLetter() {
   let n = 0;
   while (used.has(nextLetter(n))) n++;
   return n;
+}
+function freeCode(taken) {
+  const used = new Set(allItems.map((x) => codeLetters(x.code)));
+  let n = firstFreeLetter();
+  while (used.has(nextLetter(n)) || taken.has(nextLetter(n))) n++;
+  return nextLetter(n) + "1";
 }
 
 // src/js/export/command.js
@@ -11662,6 +11729,208 @@ async function pickFolder(start2) {
   return r === void 0 ? studioPickFolder(start2) : r;
 }
 
+// src/js/campaigns/workspace.js
+var known = /* @__PURE__ */ new Map();
+async function findOnList(c, ws) {
+  let cursor;
+  for (let page = 0; page < 10; page++) {
+    const j = asJson(
+      await call(
+        "list_projects",
+        Object.assign(
+          { workspace_id: ws, size: ASSETS_PAGE_SIZE, search: String(c.name || "").slice(0, 100) },
+          cursor ? { cursor } : {}
+        )
+      )
+    );
+    if (!j || !Array.isArray(j.items)) return null;
+    const p = j.items.find((x) => x.project_id === c.hfProject);
+    if (p && p.workspace_id) return p.workspace_id;
+    if (!j.has_more || !j.cursor) return null;
+    cursor = j.cursor;
+  }
+  return null;
+}
+async function projectWorkspace(c) {
+  if (c.hfWorkspace) return c.hfWorkspace;
+  if (known.has(c.hfProject)) return known.get(c.hfProject);
+  const loaded = projects.find((p) => p.project_id === c.hfProject);
+  let ws = loaded && loaded.workspace_id;
+  if (!ws) {
+    const own = await ensureWs();
+    try {
+      ws = await findOnList(c, own);
+    } catch (e) {
+      logErr("campaigns/workspace:projectWorkspace", e);
+    }
+    ws = ws || own;
+  }
+  known.set(c.hfProject, ws);
+  return ws;
+}
+
+// src/js/campaigns/share.js
+var ROLE_PL = {
+  owner: "właściciel",
+  admin: "zarządzanie",
+  collaborate: "współpraca",
+  view: "tylko oglądanie"
+};
+var roleName = (r) => ROLE_PL[r] || String(r || "");
+function parseSharing(j) {
+  const people = (j && Array.isArray(j.members) ? j.members : []).map((m) => ({
+    name: String(m.full_name || m.username || m.email || "").trim(),
+    email: String(m.email || "").trim(),
+    role: m.role
+  }));
+  const waiting = (j && Array.isArray(j.pending_invites) ? j.pending_invites : []).map((p) => ({
+    email: String(
+      p && (p.email || p.invitee_email || p.invited_email || p.user_email) || (typeof p === "string" ? p : "")
+    ).trim(),
+    role: p && p.role
+  }));
+  return { people, waiting };
+}
+var personText = (m) => (m.name && m.email && m.name !== m.email ? m.name + " (" + m.email + ")" : m.name || m.email) + (m.role ? ", " + roleName(m.role) : "");
+function sharingLines(parsed) {
+  return [
+    ["Mają dostęp", parsed.people.map(personText)],
+    ["Czekają na przyjęcie zaproszenia", parsed.waiting.map(personText)]
+  ];
+}
+async function loadStatus(c, ws, box) {
+  box.replaceChildren(el("span", { className: "note", textContent: "Sprawdzam, kto ma dostęp…" }));
+  try {
+    const j = asJson(
+      await call(
+        "get_project_sharing",
+        { workspace_id: ws, project_id: c.hfProject },
+        { cache: false }
+      )
+    );
+    if (!j) throw new Error("Higgsfield nie podał stanu udostępnienia.");
+    const lines = sharingLines(parseSharing(j));
+    box.replaceChildren(
+      ...lines.flatMap(([title, list]) => [
+        el("b", { textContent: title + ":" }),
+        el("div", { className: "note", textContent: list.length ? list.join("; ") : "nikt" })
+      ])
+    );
+  } catch (e) {
+    logErr("campaigns/share:loadStatus", e);
+    box.replaceChildren(
+      el("span", { className: "warn", textContent: e.code ? errText(e) : String(e.message || e) })
+    );
+  }
+}
+async function sendInvite(c, f) {
+  const email = f.mail.value.trim();
+  if (!SHARE_EMAIL_RE.test(email)) {
+    f.msg.textContent = "Wpisz poprawny adres e-mail.";
+    return;
+  }
+  f.send.disabled = true;
+  f.msg.textContent = "Wysyłam zaproszenie…";
+  let ws = null;
+  try {
+    ws = await projectWorkspace(c);
+    await call(
+      "share_project",
+      {
+        workspace_id: ws,
+        project_id: c.hfProject,
+        emails: [email],
+        role: f.role.value,
+        confirm_share: true
+      },
+      { cache: false }
+    );
+    f.msg.textContent = "";
+    f.mail.value = "";
+    flash("Zaproszenie wysłane: " + email, null, 6e3);
+  } catch (e) {
+    logErr("campaigns/share:sendInvite", e);
+    log("BŁĄD udostępnianie kampanii " + (e.code || ""));
+    f.msg.textContent = e.code ? errText(e) : String(e.message || e).slice(0, 200);
+  }
+  f.send.disabled = false;
+  if (ws) await loadStatus(c, ws, f.status);
+}
+function buildWindow(c) {
+  const role = el("select", { id: "shareRole", "aria-label": "Rola" });
+  for (const [v, l] of SHARE_ROLES) role.append(el("option", { value: v, textContent: l }));
+  role.value = SHARE_ROLE_DEFAULT;
+  const mail = el("input", {
+    id: "shareMail",
+    type: "email",
+    placeholder: "np. emilka@example.com",
+    autocomplete: "off"
+  });
+  const send = el("button", {
+    type: "button",
+    className: "go",
+    textContent: "Wyślij zaproszenie"
+  });
+  const close = el("button", { type: "button", textContent: "Zamknij" });
+  const x = el("button", {
+    className: "x",
+    type: "button",
+    textContent: "✕",
+    "aria-label": "Zamknij"
+  });
+  const msg = el("p", { className: "warn" });
+  const status = el("div", { className: "sharestat" });
+  const win = el(
+    "div",
+    { className: "sharewin", role: "dialog", "aria-label": "Udostępnij kampanię" },
+    x,
+    el("b", { textContent: "Udostępnij kampanię „" + c.name + "”" }),
+    el("label", { htmlFor: "shareMail", textContent: "Adres e-mail osoby" }),
+    mail,
+    el("label", { htmlFor: "shareRole", textContent: "Rola" }),
+    role,
+    el("p", {
+      className: "note",
+      textContent: "Osoba dostanie zaproszenie na Higgsfield i musi je przyjąć."
+    }),
+    msg,
+    el("div", { className: "tbtns" }, send, close),
+    status
+  );
+  const shut = () => win.remove();
+  x.onclick = close.onclick = shut;
+  win.onkeydown = (e) => {
+    if (e.key === "Escape") shut();
+    else if (e.key === "Enter" && e.target === mail) {
+      e.preventDefault();
+      sendInvite(c, f);
+    }
+  };
+  const f = { mail, role, send, msg, status };
+  send.onclick = () => sendInvite(c, f);
+  return { win, f };
+}
+async function askShareCamp(c) {
+  if (!c) return;
+  document.querySelectorAll(".sharewin").forEach((w) => w.remove());
+  const { win, f } = buildWindow(c);
+  document.body.append(win);
+  f.mail.focus();
+  if (!mcp) {
+    f.msg.textContent = "Studio nie jest połączone z Higgsfieldem.";
+    f.send.disabled = true;
+    return;
+  }
+  try {
+    await loadStatus(c, await projectWorkspace(c), f.status);
+  } catch (e) {
+    logErr("campaigns/share:askShareCamp", e);
+    f.status.replaceChildren(
+      el("span", { className: "warn", textContent: e.code ? errText(e) : String(e.message || e) })
+    );
+  }
+}
+
 // src/js/campaigns/sidebar.js
 function renderCamps() {
   const box = $("camps");
@@ -11703,11 +11972,15 @@ function campMenuHit(x, rect) {
   return x > 0 && x >= rect.right - CAMP_MENU_ZONE_PX;
 }
 function campMenu(anchor, c) {
-  menu(anchor, [{ label: "Usuń kampanię", run: () => askRemoveCamp(c) }]);
+  menu(anchor, [
+    { label: "Udostępnij kampanię", run: () => askShareCamp(c) },
+    { label: "Usuń kampanię", run: () => askRemoveCamp(c) }
+  ]);
 }
 function renderSet() {
   const c = curCamp();
   $("campSet").hidden = !c;
+  $("projBox").hidden = !c;
   if (!c) return;
   const app = hasDisk();
   $("setWeb").hidden = app;
@@ -16556,6 +16829,182 @@ function bindAudio() {
   $("aGo").onclick = () => genAudio(null);
 }
 
+// src/js/campaigns/sync.js
+var SHOWN_KINDS = { image: "image", video: "video" };
+var syncBusy = false;
+var syncAgain = null;
+var addedNow = /* @__PURE__ */ new Set();
+function newAssets(assets2, items, already) {
+  const have = /* @__PURE__ */ new Set([...already]);
+  for (const i of items) {
+    if (i.jobId) have.add(i.jobId);
+    if (i.mediaId) have.add(i.mediaId);
+  }
+  const out = [];
+  for (const a of assets2) {
+    const id = a && a.item_id;
+    if (!id || have.has(id) || !SHOWN_KINDS[a.output_kind]) continue;
+    if (a.type === "job" && a.status !== "completed") continue;
+    have.add(id);
+    out.push(a);
+  }
+  return out.sort((x, y) => Date.parse(x.created_at || 0) - Date.parse(y.created_at || 0));
+}
+function jobUrls(text, ids) {
+  const low = text.toLowerCase();
+  const out = /* @__PURE__ */ new Map();
+  for (const id of ids) {
+    const at = low.indexOf(id.toLowerCase());
+    if (at < 0) continue;
+    const next = ids.filter((x) => x !== id).map((x) => low.indexOf(x.toLowerCase(), at + 36)).filter((x) => x > at);
+    const seg = text.slice(at, next.length ? Math.min(...next) : at + 1200);
+    const st = terminalMatch(seg);
+    const url = firstUrl(seg);
+    if (st && st[1].toLowerCase() === "completed" && url) out.set(id, url);
+  }
+  return out;
+}
+function collabDoc(a, { campaignId, code, url, now }) {
+  const born = Date.parse(a.created_at || "") || now;
+  return {
+    campaign: campaignId,
+    kind: SHOWN_KINDS[a.output_kind],
+    code,
+    name: COLLAB_CAPTION,
+    prompt: "",
+    model: a.model_id || "projekt",
+    modelName: a.model_id || "Projekt Higgsfield",
+    status: "done",
+    url,
+    ...a.type === "job" ? { jobId: a.item_id } : { mediaId: a.item_id },
+    doneAt: born,
+    createdAt: born,
+    rating: "",
+    note: "",
+    by: "shared"
+  };
+}
+async function listAssets(ws, projectId) {
+  const all = [];
+  let cursor;
+  for (let page = 0; page < ASSETS_MAX_PAGES; page++) {
+    const j = asJson(
+      await call(
+        "list_project_assets",
+        Object.assign(
+          { workspace_id: ws, project_id: projectId, size: ASSETS_PAGE_SIZE },
+          cursor ? { cursor } : {}
+        ),
+        { cache: false }
+      )
+    );
+    if (!j || !Array.isArray(j.items))
+      throw new Error("Higgsfield nie podał listy plików projektu.");
+    all.push(...j.items);
+    if (!j.has_more || !j.cursor) return all;
+    cursor = j.cursor;
+  }
+  log("BŁĄD lista plików projektu urwana po " + ASSETS_MAX_PAGES + " stronach");
+  return all;
+}
+async function resultUrls(jobs) {
+  const urls = /* @__PURE__ */ new Map();
+  for (let k = 0; k < jobs.length; k += ASSETS_JOBS_CHUNK) {
+    const part = jobs.slice(k, k + ASSETS_JOBS_CHUNK);
+    const t = asText(
+      await call(
+        "jobs_wait",
+        { jobs: part.map((a, n) => ({ index: n, job_id: a.item_id })), timeout_seconds: 0 },
+        { cache: false }
+      )
+    );
+    for (const [id, u] of jobUrls(
+      t,
+      part.map((a) => a.item_id)
+    ))
+      urls.set(id, u);
+  }
+  return urls;
+}
+async function uploadUrl(ws, projectId, a) {
+  const r = await call(
+    "get_project_asset_source",
+    { workspace_id: ws, project_id: projectId, placement_id: a.placement_id },
+    { cache: false }
+  );
+  const j = asJson(r);
+  return j && (j.download_url || j.url) || firstUrl(asText(r));
+}
+async function addAssets(c, ws, fresh) {
+  const jobs = fresh.filter((a) => a.type === "job");
+  const urls = await resultUrls(jobs);
+  const taken = /* @__PURE__ */ new Set();
+  const added = [];
+  let skipped = 0;
+  for (const a of fresh) {
+    if (campaign !== c.id) break;
+    let url = urls.get(a.item_id);
+    if (a.type !== "job") {
+      try {
+        url = await uploadUrl(ws, c.hfProject, a);
+      } catch (e) {
+        logErr("campaigns/sync:uploadUrl", e);
+      }
+    }
+    if (!url) {
+      skipped++;
+      continue;
+    }
+    const code = freeCode(taken);
+    taken.add(codeLetters(code));
+    addedNow.add(a.item_id);
+    await studioDb.collection("items").doc().set(collabDoc(a, { campaignId: c.id, code, url, now: Date.now() }));
+    added.push(code);
+  }
+  return { added, skipped };
+}
+function syncMessage({ added, skipped }, manual2) {
+  if (added.length) {
+    flash("Dodano ujęcia od współpracowników: " + added.join(", "), null, 8e3);
+  } else if (manual2) {
+    flash(
+      skipped ? "Nie udało się pobrać " + skipped + " plików z projektu. Spróbuj za chwilę." : "W projekcie nie ma nic nowego.",
+      null,
+      5e3
+    );
+  }
+}
+async function syncCampaign(c, manual2) {
+  if (!c || !mcp || !studioDb || !c.hfProject) return;
+  if (syncBusy) {
+    if (manual2) flash("Odświeżanie już trwa.", null, 3e3);
+    else syncAgain = c;
+    return;
+  }
+  syncBusy = true;
+  const btn = $("syncBtn");
+  if (btn) btn.disabled = true;
+  try {
+    const ws = await projectWorkspace(c);
+    const assets2 = await listAssets(ws, c.hfProject);
+    if (campaign !== c.id) return;
+    const fresh = newAssets(assets2, allItems, addedNow);
+    syncMessage(fresh.length ? await addAssets(c, ws, fresh) : { added: [], skipped: 0 }, manual2);
+  } catch (e) {
+    logErr("campaigns/sync:syncCampaign", e);
+    if (manual2) flash(e.code ? errText(e) : "Nie udało się odświeżyć z projektu.", null, 8e3);
+  } finally {
+    syncBusy = false;
+    if (btn) btn.disabled = false;
+    const again = syncAgain;
+    syncAgain = null;
+    if (again && campaign === again.id) syncCampaign(again, false);
+  }
+}
+function bindSync() {
+  $("syncBtn").onclick = () => syncCampaign(curCamp(), true);
+}
+
 // src/js/campaigns/watch.js
 var unsubTakes = null;
 var unsubFolders = null;
@@ -16578,6 +17027,7 @@ function selectCamp(id) {
   if (!studioDb || !id) return;
   watchCampaignOps(id);
   watchCampaignFolders(id);
+  let synced = false;
   unsubItems = studioDb.collection("items").where("campaign", "==", id).onSnapshot(
     (snap) => {
       setAllItems(snap.docs.map((d) => Object.assign({ id: d.id }, d.data())));
@@ -16596,6 +17046,13 @@ function selectCamp(id) {
       queueImages();
       if (playerOpen && !timelineDrag) renderTL();
       runOps();
+      if (!synced) {
+        synced = true;
+        syncCampaign(
+          campaigns.find((c) => c.id === id),
+          false
+        );
+      }
     },
     (e) => log("BŁĄD kartoteka " + e.code)
   );
@@ -17305,12 +17762,6 @@ function startApp() {
 // src/js/list/file-drop.js
 var dropBusy = false;
 var hasFiles = (e) => [...e.dataTransfer && e.dataTransfer.types || []].includes("Files");
-function freeCode(taken) {
-  const used = new Set(allItems.map((x) => codeLetters(x.code)));
-  let n = firstFreeLetter();
-  while (used.has(nextLetter(n)) || taken.has(nextLetter(n))) n++;
-  return nextLetter(n) + "1";
-}
 async function addVideoFile(file, taken, folders) {
   const { url, mediaId, dur } = await uploadVideoFile(file);
   const code = freeCode(taken);
@@ -17742,6 +18193,7 @@ function start() {
   bindModels();
   bindVoices();
   bindSidebar();
+  bindSync();
   bindFolders();
   bindMix();
   bindPicker();
